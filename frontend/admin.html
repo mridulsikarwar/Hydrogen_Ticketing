@@ -312,24 +312,6 @@
             </div>
           </div>
 
-          <div class="solid-card rounded-xl p-5 space-y-3">
-            <div>
-              <h3 class="text-sm font-semibold text-zinc-100">Cloudinary Payment QR Config</h3>
-              <p class="text-[11px] text-zinc-400 mt-0.5">All event payment QRs are uploaded exclusively via Cloudinary unsigned upload.</p>
-            </div>
-            <form id="cloudinaryConfigForm" class="space-y-2.5">
-              <div>
-                <label class="block text-xs text-zinc-400 mb-1">Cloud Name</label>
-                <input type="text" id="cldCloudName" placeholder="e.g. my-cloud-name" class="clean-input w-full px-3 py-2 rounded-lg text-xs font-mono">
-              </div>
-              <div>
-                <label class="block text-xs text-zinc-400 mb-1">Unsigned Upload Preset</label>
-                <input type="text" id="cldUploadPreset" placeholder="e.g. festive_qr_preset" class="clean-input w-full px-3 py-2 rounded-lg text-xs font-mono">
-              </div>
-              <button type="submit" class="btn-secondary w-full py-2 rounded-lg text-xs font-semibold">Save Cloudinary Config</button>
-            </form>
-          </div>
-
           <div class="solid-card rounded-xl p-5 space-y-3.5">
             <h3 class="text-sm font-semibold text-zinc-100">Assign Club President / Staff</h3>
             <form id="addPresidentForm" class="space-y-3">
@@ -479,20 +461,14 @@
               </div>
             </div>
             <div class="space-y-1.5">
-              <label class="block text-zinc-400">Payment QR Image (Uploaded via Cloudinary only)</label>
-              <input type="file" id="evPaymentQrFile" accept="image/*" class="hidden">
-              <div class="flex items-center gap-3">
+              <label class="block text-zinc-400">Payment QR Image Link (Cloudinary Only)</label>
+              <div class="flex items-center gap-2">
+                <input type="url" id="evPaymentQrUrl" placeholder="https://res.cloudinary.com/..." class="clean-input flex-grow px-2.5 py-1.5 rounded-lg text-xs font-mono">
+                <button type="button" id="evClearQrBtn" class="hidden px-2.5 py-1.5 rounded-lg text-rose-400 border border-rose-900/40 text-[11px]">Clear</button>
+              </div>
+              <div class="flex items-center gap-3 pt-1">
                 <img id="evQrPreview" src="" alt="Payment QR" class="hidden w-14 h-14 rounded-lg object-cover border border-zinc-700 bg-white">
-                <div class="flex-grow space-y-1">
-                  <div class="flex items-center gap-2">
-                    <button type="button" id="evUploadQrBtn" class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-1.5">
-                      <i class="ph ph-cloud-arrow-up text-sm"></i>
-                      <span>Upload QR to Cloudinary</span>
-                    </button>
-                    <button type="button" id="evClearQrBtn" class="hidden text-rose-400 hover:underline text-[11px]">Remove</button>
-                  </div>
-                  <p id="evQrUploadStatus" class="text-[11px] text-zinc-500">No custom QR uploaded (auto-generates from UPI ID if set).</p>
-                </div>
+                <p id="evQrUploadStatus" class="text-[11px] text-zinc-500">Paste a Cloudinary image URL (https://res.cloudinary.com/...). Leave blank to auto-generate from UPI ID.</p>
               </div>
             </div>
           </div>
@@ -523,20 +499,14 @@
             <input type="text" id="payEditUpiId" required placeholder="e.g. payalyadav210106@okaxis" class="clean-input w-full px-3 py-2 rounded-lg text-xs font-mono">
           </div>
           <div class="space-y-1.5">
-            <label class="block text-zinc-400">Payment QR Code (Cloudinary Upload Only)</label>
-            <input type="file" id="payEditQrFile" accept="image/*" class="hidden">
+            <label class="block text-zinc-400">Payment QR Link (Cloudinary Only)</label>
+            <div class="flex items-center gap-2">
+              <input type="url" id="payEditQrUrlInput" placeholder="https://res.cloudinary.com/..." class="clean-input flex-grow px-3 py-2 rounded-lg text-xs font-mono">
+              <button type="button" id="payEditClearQrBtn" class="hidden px-2.5 py-2 rounded-lg text-rose-400 border border-rose-900/40 text-[11px]">Clear</button>
+            </div>
             <div class="flex items-center gap-3 p-2.5 rounded-lg bg-zinc-900/60 border border-zinc-800">
               <img id="payEditQrPreview" src="" alt="Payment QR" class="hidden w-16 h-16 rounded-lg object-cover border border-zinc-700 bg-white">
-              <div class="flex-grow space-y-1">
-                <div class="flex items-center gap-2">
-                  <button type="button" id="payEditUploadQrBtn" class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-1.5">
-                    <i class="ph ph-cloud-arrow-up text-sm"></i>
-                    <span>Upload QR to Cloudinary</span>
-                  </button>
-                  <button type="button" id="payEditClearQrBtn" class="hidden text-rose-400 hover:underline text-[11px]">Remove</button>
-                </div>
-                <p id="payEditQrStatus" class="text-[11px] text-zinc-500">Upload a UPI QR image through Cloudinary.</p>
-              </div>
+              <p id="payEditQrStatus" class="text-[11px] text-zinc-500">Paste a Cloudinary image link (https://res.cloudinary.com/...).</p>
             </div>
           </div>
           <button type="submit" id="submitEditPaymentBtn" class="btn-primary w-full py-2.5 rounded-lg text-xs font-semibold">Save Payment Details</button>

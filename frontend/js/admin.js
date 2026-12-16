@@ -13,13 +13,11 @@ let audioCtx = null;
 let recentScans = [];
 let editingEventId = null;
 let modalQrTypes = [{ key: 'entry', label: 'Entry QR' }];
-let modalPaymentQrUrl = null;
 let payEditEventId = null;
-let payEditQrUrl = null;
-let cloudinaryConfig = {
-  cloudName: (typeof APP_CONFIG !== 'undefined' && APP_CONFIG.cloudinaryCloudName) || '',
-  uploadPreset: (typeof APP_CONFIG !== 'undefined' && APP_CONFIG.cloudinaryUploadPreset) || ''
-};
+
+function isValidCloudinaryUrl(url) {
+  return /^https:\/\/res\.cloudinary\.com\/.+/i.test(String(url || '').trim());
+}
 
 function normalizeQrKey(label) {
   const clean = String(label || '').trim().toLowerCase();
@@ -243,7 +241,6 @@ async function verifyAdminAndLoad() {
 
   showDashboard();
   if (!alreadyLoaded) {
-    await loadCloudinaryConfig();
     await loadClubs();
     await loadManagedEvents();
     if (adminRow.role === 'super_admin') {
@@ -358,76 +355,6 @@ function renderPaymentReceiverCard() {
   } else {
     qrBox.innerHTML = '<i class="ph ph-qr-code text-xl text-zinc-500"></i>';
   }
-}
-
-async function loadCloudinaryConfig() {
-  try {
-    const { data } = await supabase
-      .from('system_config')
-      .select('key, value')
-      .in('key', ['cloudinary_cloud_name', 'cloudinary_upload_preset']);
-    if (Array.isArray(data)) {
-      data.forEach(row => {
-        if (row.key === 'cloudinary_cloud_name' && row.value) cloudinaryConfig.cloudName = row.value;
-        if (row.key === 'cloudinary_upload_preset' && row.value) cloudinaryConfig.uploadPreset = row.value;
-      });
-    }
-  } catch (e) {}
-
-  const cnInput = document.getElementById('cldCloudName');
-  const prInput = document.getElementById('cldUploadPreset');
-  if (cnInput) cnInput.value = cloudinaryConfig.cloudName || '';
-  if (prInput) prInput.value = cloudinaryConfig.uploadPreset || '';
-}
-
-async function saveCloudinaryConfig(e) {
-  e.preventDefault();
-  if (currentAdmin?.role !== 'super_admin') return;
-  const cloudName = document.getElementById('cldCloudName').value.trim();
-  const uploadPreset = document.getElementById('cldUploadPreset').value.trim();
-  try {
-    const rows = [
-      { key: 'cloudinary_cloud_name', value: cloudName, updated_at: new Date().toISOString() },
-      { key: 'cloudinary_upload_preset', value: uploadPreset, updated_at: new Date().toISOString() }
-    ];
-    const { error } = await supabase.from('system_config').upsert(rows, { onConflict: 'key' });
-    if (error) throw error;
-    cloudinaryConfig.cloudName = cloudName;
-    cloudinaryConfig.uploadPreset = uploadPreset;
-    showAdminAlert('Cloudinary settings saved.', 'success');
-  } catch (err) {
-    showAdminAlert(err.message || 'Failed to save Cloudinary config', 'error');
-  }
-}
-
-async function uploadQrToCloudinary(file) {
-  if (!cloudinaryConfig.cloudName || !cloudinaryConfig.uploadPreset) {
-    throw new Error('Cloudinary is not configured yet. Ask Super Admin to set Cloud Name & Upload Preset under Club Presidents.');
-  }
-  if (!file.type || !file.type.startsWith('image/')) {
-    throw new Error('Please select a valid image file (PNG, JPG, WebP).');
-  }
-  if (file.size > 5 * 1024 * 1024) {
-    throw new Error('QR image must be under 5 MB.');
-  }
-
-  const formData = new FormData();
-  formData.append('file', file);
-  formData.append('upload_preset', cloudinaryConfig.uploadPreset);
-  formData.append('folder', 'festive-payment-qrs');
-
-  const res = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudinaryConfig.cloudName)}/image/upload`, {
-    method: 'POST',
-    body: formData
-  });
-  const data = await res.json();
-  if (!res.ok || !data.secure_url) {
-    throw new Error(data.error?.message || 'Cloudinary upload failed.');
-  }
-  if (!data.secure_url.startsWith('https://res.cloudinary.com/')) {
-    throw new Error('Invalid Cloudinary URL returned.');
-  }
-  return data.secure_url;
 }
 
 async function loadActiveEventRegistrations() {
@@ -587,20 +514,29 @@ function addModalQrType(label) {
   renderModalQrTypes();
 }
 
-function updateModalQrPreview(url, statusText) {
+function updateModalQrPreview(url) {
   const img = document.getElementById('evQrPreview');
   const clearBtn = document.getElementById('evClearQrBtn');
   const statusEl = document.getElementById('evQrUploadStatus');
-  if (url) {
-    img.src = url;
-    img.classList.remove('hidden');
-    clearBtn.classList.remove('hidden');
-    statusEl.textContent = statusText || 'Uploaded to Cloudinary.';
-  } else {
+  const clean = String(url || '').trim();
+  if (!clean) {
     img.src = '';
     img.classList.add('hidden');
     clearBtn.classList.add('hidden');
-    statusEl.textContent = statusText || 'No custom QR uploaded (auto-generates from UPI ID if set).';
+    statusEl.textContent = 'Paste a Cloudinary image URL (https://res.cloudinary.com/...). Leave blank to auto-generate from UPI ID.';
+    statusEl.className = 'text-[11px] text-zinc-500';
+  } else if (isValidCloudinaryUrl(clean)) {
+    img.src = clean;
+    img.classList.remove('hidden');
+    clearBtn.classList.remove('hidden');
+    statusEl.textContent = 'Valid Cloudinary QR link.';
+    statusEl.className = 'text-[11px] text-emerald-400';
+  } else {
+    img.src = '';
+    img.classList.add('hidden');
+    clearBtn.classList.remove('hidden');
+    statusEl.textContent = 'Only Cloudinary links (https://res.cloudinary.com/...) are allowed.';
+    statusEl.className = 'text-[11px] text-rose-400';
   }
 }
 
@@ -629,8 +565,8 @@ function openCreateEventModal() {
 
   modalQrTypes = [{ key: 'entry', label: 'Entry QR' }];
   renderModalQrTypes();
-  modalPaymentQrUrl = null;
-  updateModalQrPreview(null);
+  document.getElementById('evPaymentQrUrl').value = '';
+  updateModalQrPreview('');
   document.getElementById('createEventModal').classList.remove('hidden');
 }
 
@@ -672,26 +608,35 @@ window.openEditEventModal = function (eventId) {
 
   document.getElementById('evPayeeName').value = ev.payment_payee_name || '';
   document.getElementById('evUpiId').value = ev.upi_id || '';
-  modalPaymentQrUrl = ev.payment_qr_url || null;
-  updateModalQrPreview(modalPaymentQrUrl, modalPaymentQrUrl ? 'Cloudinary QR active.' : null);
+  document.getElementById('evPaymentQrUrl').value = ev.payment_qr_url || '';
+  updateModalQrPreview(ev.payment_qr_url || '');
 
   document.getElementById('createEventModal').classList.remove('hidden');
 };
 
-function updatePayEditQrPreview(url, statusText) {
+function updatePayEditQrPreview(url) {
   const img = document.getElementById('payEditQrPreview');
   const clearBtn = document.getElementById('payEditClearQrBtn');
   const statusEl = document.getElementById('payEditQrStatus');
-  if (url) {
-    img.src = url;
-    img.classList.remove('hidden');
-    clearBtn.classList.remove('hidden');
-    statusEl.textContent = statusText || 'Uploaded to Cloudinary.';
-  } else {
+  const clean = String(url || '').trim();
+  if (!clean) {
     img.src = '';
     img.classList.add('hidden');
     clearBtn.classList.add('hidden');
-    statusEl.textContent = statusText || 'Upload a UPI QR image through Cloudinary.';
+    statusEl.textContent = 'Paste a Cloudinary image link (https://res.cloudinary.com/...).';
+    statusEl.className = 'text-[11px] text-zinc-500';
+  } else if (isValidCloudinaryUrl(clean)) {
+    img.src = clean;
+    img.classList.remove('hidden');
+    clearBtn.classList.remove('hidden');
+    statusEl.textContent = 'Valid Cloudinary QR link.';
+    statusEl.className = 'text-[11px] text-emerald-400';
+  } else {
+    img.src = '';
+    img.classList.add('hidden');
+    clearBtn.classList.remove('hidden');
+    statusEl.textContent = 'Only Cloudinary links (https://res.cloudinary.com/...) are allowed.';
+    statusEl.className = 'text-[11px] text-rose-400';
   }
 }
 
@@ -706,8 +651,8 @@ window.openEditPaymentModal = function (eventId) {
   document.getElementById('editPaymentEventTitle').textContent = ev.title;
   document.getElementById('payEditPayeeName').value = ev.payment_payee_name || '';
   document.getElementById('payEditUpiId').value = ev.upi_id || '';
-  payEditQrUrl = ev.payment_qr_url || null;
-  updatePayEditQrPreview(payEditQrUrl, payEditQrUrl ? 'Cloudinary QR active.' : null);
+  document.getElementById('payEditQrUrlInput').value = ev.payment_qr_url || '';
+  updatePayEditQrPreview(ev.payment_qr_url || '');
   document.getElementById('editPaymentModal').classList.remove('hidden');
 };
 
@@ -719,12 +664,16 @@ async function handleSavePaymentDetails(e) {
   try {
     const payment_payee_name = document.getElementById('payEditPayeeName').value.trim();
     const upi_id = document.getElementById('payEditUpiId').value.trim();
+    const payment_qr_url = document.getElementById('payEditQrUrlInput').value.trim();
+    if (payment_qr_url && !isValidCloudinaryUrl(payment_qr_url)) {
+      throw new Error('Payment QR link must be a Cloudinary URL (https://res.cloudinary.com/...).');
+    }
     const { error } = await supabase
       .from('events')
       .update({
         payment_payee_name: payment_payee_name || null,
         upi_id: upi_id || null,
-        payment_qr_url: payEditQrUrl || null
+        payment_qr_url: payment_qr_url || null
       })
       .eq('id', payEditEventId);
     if (error) throw error;
@@ -751,6 +700,11 @@ async function handleCreateEvent(e) {
     const maxCapVal = document.getElementById('evMaxCapacity').value;
     const payeeName = document.getElementById('evPayeeName').value.trim();
     const upiId = document.getElementById('evUpiId').value.trim();
+    const paymentQrUrl = document.getElementById('evPaymentQrUrl').value.trim();
+
+    if (paymentQrUrl && !isValidCloudinaryUrl(paymentQrUrl)) {
+      throw new Error('Payment QR link must be a Cloudinary URL (https://res.cloudinary.com/...).');
+    }
 
     if (modalQrTypes.length === 0) {
       modalQrTypes = [{ key: 'entry', label: 'Entry QR' }];
@@ -771,7 +725,7 @@ async function handleCreateEvent(e) {
         qr_types: modalQrTypes,
         payment_payee_name: payeeName || null,
         upi_id: upiId || null,
-        payment_qr_url: modalPaymentQrUrl || null
+        payment_qr_url: paymentQrUrl || null
       };
       const { error } = await supabase.from('events').update(updatePayload).eq('id', editingEventId);
       if (error) throw error;
@@ -801,7 +755,7 @@ async function handleCreateEvent(e) {
           qr_types: modalQrTypes,
           payment_payee_name: payeeName || null,
           upi_id: upiId || null,
-          payment_qr_url: modalPaymentQrUrl || null,
+          payment_qr_url: paymentQrUrl || null,
           status: 'published',
           created_by: currentAdmin.email
         })
@@ -1328,7 +1282,6 @@ function setupEventListeners() {
   document.getElementById('createEventForm')?.addEventListener('submit', handleCreateEvent);
   document.getElementById('addPresidentForm')?.addEventListener('submit', handleAddPresident);
   document.getElementById('toggleOutsiderLoginBtn')?.addEventListener('click', toggleOutsiderLogin);
-  document.getElementById('cloudinaryConfigForm')?.addEventListener('submit', saveCloudinaryConfig);
 
   // QR Checkpoints Builder in Create/Edit Event Modal
   document.getElementById('addQrTypeBtn')?.addEventListener('click', () => {
@@ -1342,59 +1295,25 @@ function setupEventListeners() {
     btn.addEventListener('click', () => addModalQrType(btn.dataset.quickQr));
   });
 
-  // Cloudinary QR Upload in Create/Edit Event Modal
-  document.getElementById('evUploadQrBtn')?.addEventListener('click', () => document.getElementById('evPaymentQrFile')?.click());
-  document.getElementById('evClearQrBtn')?.addEventListener('click', () => {
-    modalPaymentQrUrl = null;
-    updateModalQrPreview(null);
+  // Cloudinary QR Link in Create/Edit Event Modal
+  document.getElementById('evPaymentQrUrl')?.addEventListener('input', (e) => {
+    updateModalQrPreview(e.target.value);
   });
-  document.getElementById('evPaymentQrFile')?.addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const statusEl = document.getElementById('evQrUploadStatus');
-    const uploadBtn = document.getElementById('evUploadQrBtn');
-    if (statusEl) statusEl.textContent = 'Uploading to Cloudinary...';
-    if (uploadBtn) uploadBtn.disabled = true;
-    try {
-      const url = await uploadQrToCloudinary(file);
-      modalPaymentQrUrl = url;
-      updateModalQrPreview(url, 'Uploaded to Cloudinary.');
-    } catch (err) {
-      showAdminAlert(err.message || 'Cloudinary upload failed', 'error');
-      updateModalQrPreview(modalPaymentQrUrl);
-    } finally {
-      if (uploadBtn) uploadBtn.disabled = false;
-      e.target.value = '';
-    }
+  document.getElementById('evClearQrBtn')?.addEventListener('click', () => {
+    document.getElementById('evPaymentQrUrl').value = '';
+    updateModalQrPreview('');
   });
 
   // Edit Payment Details Modal
   document.getElementById('openEditPaymentBtn')?.addEventListener('click', () => openEditPaymentModal(activeEventId));
   document.getElementById('closeEditPaymentModalBtn')?.addEventListener('click', () => document.getElementById('editPaymentModal').classList.add('hidden'));
   document.getElementById('editPaymentForm')?.addEventListener('submit', handleSavePaymentDetails);
-  document.getElementById('payEditUploadQrBtn')?.addEventListener('click', () => document.getElementById('payEditQrFile')?.click());
-  document.getElementById('payEditClearQrBtn')?.addEventListener('click', () => {
-    payEditQrUrl = null;
-    updatePayEditQrPreview(null);
+  document.getElementById('payEditQrUrlInput')?.addEventListener('input', (e) => {
+    updatePayEditQrPreview(e.target.value);
   });
-  document.getElementById('payEditQrFile')?.addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const statusEl = document.getElementById('payEditQrStatus');
-    const uploadBtn = document.getElementById('payEditUploadQrBtn');
-    if (statusEl) statusEl.textContent = 'Uploading to Cloudinary...';
-    if (uploadBtn) uploadBtn.disabled = true;
-    try {
-      const url = await uploadQrToCloudinary(file);
-      payEditQrUrl = url;
-      updatePayEditQrPreview(url, 'Uploaded to Cloudinary.');
-    } catch (err) {
-      showAdminAlert(err.message || 'Cloudinary upload failed', 'error');
-      updatePayEditQrPreview(payEditQrUrl);
-    } finally {
-      if (uploadBtn) uploadBtn.disabled = false;
-      e.target.value = '';
-    }
+  document.getElementById('payEditClearQrBtn')?.addEventListener('click', () => {
+    document.getElementById('payEditQrUrlInput').value = '';
+    updatePayEditQrPreview('');
   });
 
   document.getElementById('toggleCameraBtn')?.addEventListener('click', () => isScannerRunning ? stopCamera() : startCamera());
