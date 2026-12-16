@@ -175,12 +175,15 @@
       <!-- TAB 1: SCANNER VIEW -->
       <div id="scannerView" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div class="lg:col-span-7 solid-card rounded-xl p-5 space-y-4">
-          <div class="flex items-center justify-between">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Live QR Gate Scanner</h3>
-              <p class="text-[11px] text-zinc-500">Verifies tickets strictly for the selected Active Event.</p>
+              <p class="text-[11px] text-zinc-500">Verifies tickets strictly for the selected Active Event &amp; Checkpoint.</p>
             </div>
-            <button type="button" id="toggleCameraBtn" class="px-3 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-zinc-200 text-zinc-950 transition">Start Camera</button>
+            <div class="flex items-center gap-2">
+              <select id="scannerQrTypeSelect" class="clean-input px-2.5 py-1.5 rounded-md text-xs font-medium"></select>
+              <button type="button" id="toggleCameraBtn" class="px-3 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-zinc-200 text-zinc-950 transition">Start Camera</button>
+            </div>
           </div>
           <div id="reader" class="w-full rounded-xl overflow-hidden bg-black/40 border border-zinc-800 min-h-[240px]"></div>
           <form id="manualScanForm" class="flex gap-2">
@@ -206,31 +209,51 @@
       </div>
 
       <!-- TAB 3: PAYMENTS VIEW -->
-      <div id="paymentsView" class="hidden solid-card rounded-xl p-4 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <input type="text" id="paymentSearch" placeholder="Search name, UTR, email..." class="clean-input px-3 py-1.5 rounded-lg text-xs w-64">
-          <select id="filterPaymentStatus" class="clean-input px-3 py-1.5 rounded-lg text-xs">
-            <option value="ALL">All Payments</option>
-            <option value="pending_verification">Pending Verification</option>
-            <option value="approved">Approved</option>
-            <option value="rejected">Rejected</option>
-          </select>
+      <div id="paymentsView" class="hidden space-y-4">
+        <!-- Event Payment Receiver Settings Card -->
+        <div class="solid-card rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-zinc-200 dark:border-zinc-800">
+          <div class="flex items-center gap-3.5">
+            <div id="payCardQrBox" class="w-14 h-14 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center overflow-hidden flex-shrink-0">
+              <i class="ph ph-qr-code text-xl text-zinc-500"></i>
+            </div>
+            <div>
+              <span class="text-[10px] font-semibold uppercase tracking-wider text-indigo-400">Active Event Payment Receiver</span>
+              <h4 id="payCardPayeeName" class="text-sm font-semibold text-zinc-100 mt-0.5">Default Receiver</h4>
+              <p id="payCardUpiId" class="text-xs font-mono text-zinc-400">Not configured</p>
+            </div>
+          </div>
+          <button type="button" id="openEditPaymentBtn" class="btn-secondary px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center space-x-1.5 w-fit">
+            <i class="ph-bold ph-pencil-simple text-xs"></i>
+            <span>Edit Payment Details</span>
+          </button>
         </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-left text-xs">
-            <thead class="text-zinc-500 border-b border-zinc-800">
-              <tr>
-                <th class="py-2.5 px-3">Attendee</th>
-                <th class="py-2.5 px-3">ID / Type</th>
-                <th class="py-2.5 px-3">Team</th>
-                <th class="py-2.5 px-3">UTR</th>
-                <th class="py-2.5 px-3">Fee</th>
-                <th class="py-2.5 px-3">Status</th>
-                <th class="py-2.5 px-3 text-center">Actions</th>
-              </tr>
-            </thead>
-            <tbody id="paymentsBody" class="divide-y divide-zinc-800/60"></tbody>
-          </table>
+
+        <div class="solid-card rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <input type="text" id="paymentSearch" placeholder="Search name, UTR, email..." class="clean-input px-3 py-1.5 rounded-lg text-xs w-64">
+            <select id="filterPaymentStatus" class="clean-input px-3 py-1.5 rounded-lg text-xs">
+              <option value="ALL">All Payments</option>
+              <option value="pending_verification">Pending Verification</option>
+              <option value="approved">Approved</option>
+              <option value="rejected">Rejected</option>
+            </select>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="text-zinc-500 border-b border-zinc-800">
+                <tr>
+                  <th class="py-2.5 px-3">Attendee</th>
+                  <th class="py-2.5 px-3">ID / Type</th>
+                  <th class="py-2.5 px-3">Team</th>
+                  <th class="py-2.5 px-3">UTR</th>
+                  <th class="py-2.5 px-3">Fee</th>
+                  <th class="py-2.5 px-3">Status</th>
+                  <th class="py-2.5 px-3 text-center">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="paymentsBody" class="divide-y divide-zinc-800/60"></tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -253,7 +276,7 @@
         </div>
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
-            <thead class="text-zinc-500 border-b border-zinc-800">
+            <thead id="datasheetHead" class="text-zinc-500 border-b border-zinc-800">
               <tr>
                 <th class="py-2.5 px-3">ID</th>
                 <th class="py-2.5 px-3">Name</th>
@@ -261,7 +284,7 @@
                 <th class="py-2.5 px-3">Phone</th>
                 <th class="py-2.5 px-3">Email</th>
                 <th class="py-2.5 px-3">Payment</th>
-                <th class="py-2.5 px-3">Attendance</th>
+                <th class="py-2.5 px-3">Entry QR</th>
                 <th class="py-2.5 px-3 text-center">Actions</th>
               </tr>
             </thead>
@@ -287,6 +310,24 @@
                 Disable Outsiders
               </button>
             </div>
+          </div>
+
+          <div class="solid-card rounded-xl p-5 space-y-3">
+            <div>
+              <h3 class="text-sm font-semibold text-zinc-100">Cloudinary Payment QR Config</h3>
+              <p class="text-[11px] text-zinc-400 mt-0.5">All event payment QRs are uploaded exclusively via Cloudinary unsigned upload.</p>
+            </div>
+            <form id="cloudinaryConfigForm" class="space-y-2.5">
+              <div>
+                <label class="block text-xs text-zinc-400 mb-1">Cloud Name</label>
+                <input type="text" id="cldCloudName" placeholder="e.g. my-cloud-name" class="clean-input w-full px-3 py-2 rounded-lg text-xs font-mono">
+              </div>
+              <div>
+                <label class="block text-xs text-zinc-400 mb-1">Unsigned Upload Preset</label>
+                <input type="text" id="cldUploadPreset" placeholder="e.g. festive_qr_preset" class="clean-input w-full px-3 py-2 rounded-lg text-xs font-mono">
+              </div>
+              <button type="submit" class="btn-secondary w-full py-2 rounded-lg text-xs font-semibold">Save Cloudinary Config</button>
+            </form>
           </div>
 
           <div class="solid-card rounded-xl p-5 space-y-3.5">
@@ -327,15 +368,20 @@
 
     </div>
 
-    <!-- CREATE EVENT MODAL -->
+    <!-- CREATE / EDIT EVENT MODAL -->
     <div id="createEventModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
       <div class="solid-card w-full max-w-lg rounded-2xl p-5 sm:p-6 border border-zinc-800 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
         <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
-          <h3 class="text-sm font-semibold text-zinc-100">Create New Club Event</h3>
+          <h3 id="eventModalTitle" class="text-sm font-semibold text-zinc-100">Create New Club Event</h3>
           <button type="button" id="closeCreateEventModalBtn" class="text-zinc-400 hover:text-white p-1"><i class="ph-bold ph-x text-sm"></i></button>
         </div>
 
         <form id="createEventForm" class="space-y-3 text-xs">
+          <div id="eventImmutableNotice" class="hidden p-2.5 rounded-lg bg-amber-950/30 border border-amber-800/50 text-[11px] text-amber-300 flex items-center gap-2">
+            <i class="ph-bold ph-lock-simple text-sm flex-shrink-0"></i>
+            <span>Entry fees and allowed member settings are locked once an event is created.</span>
+          </div>
+
           <div class="grid grid-cols-2 gap-2.5">
             <div>
               <label class="block text-zinc-400 mb-1">Hosting Club <span class="text-rose-500">*</span></label>
@@ -389,21 +435,111 @@
 
           <div class="grid grid-cols-2 gap-2.5">
             <div>
-              <label class="block text-zinc-400 mb-1">PW Member Fee (₹)</label>
-              <input type="number" id="evPwFee" value="0" min="0" class="clean-input w-full px-3 py-2 rounded-lg text-xs">
+              <label class="block text-zinc-400 mb-1">PW Member Fee (₹) <span id="evPwFeeLock" class="hidden text-amber-400 text-[10px]">(Locked)</span></label>
+              <input type="number" id="evPwFee" value="0" min="0" class="clean-input w-full px-3 py-2 rounded-lg text-xs disabled:opacity-50 disabled:cursor-not-allowed">
             </div>
             <div>
-              <label class="block text-zinc-400 mb-1">External Guest Fee (₹)</label>
-              <input type="number" id="evGuestFee" value="500" min="0" class="clean-input w-full px-3 py-2 rounded-lg text-xs">
+              <label class="block text-zinc-400 mb-1">External Guest Fee (₹) <span id="evGuestFeeLock" class="hidden text-amber-400 text-[10px]">(Locked)</span></label>
+              <input type="number" id="evGuestFee" value="500" min="0" class="clean-input w-full px-3 py-2 rounded-lg text-xs disabled:opacity-50 disabled:cursor-not-allowed">
             </div>
           </div>
 
           <div class="flex items-center space-x-4 pt-1">
-            <label class="inline-flex items-center space-x-1.5"><input type="checkbox" id="evAllowPw" checked><span>Allow PW Members</span></label>
-            <label class="inline-flex items-center space-x-1.5"><input type="checkbox" id="evAllowGuests" checked><span>Allow External Guests</span></label>
+            <label class="inline-flex items-center space-x-1.5"><input type="checkbox" id="evAllowPw" checked class="disabled:opacity-50 disabled:cursor-not-allowed"><span>Allow PW Members</span></label>
+            <label class="inline-flex items-center space-x-1.5"><input type="checkbox" id="evAllowGuests" checked class="disabled:opacity-50 disabled:cursor-not-allowed"><span>Allow External Guests</span></label>
+          </div>
+
+          <!-- Multiple QR Checkpoints Builder -->
+          <div class="p-3 rounded-xl bg-zinc-900/50 border border-zinc-800 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-semibold text-zinc-200">Event QR Passes (Checkpoints)</label>
+              <div class="flex gap-1">
+                <button type="button" data-quick-qr="Food QR" class="quick-qr-btn px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-300">+ Food QR</button>
+                <button type="button" data-quick-qr="Swag QR" class="quick-qr-btn px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-300">+ Swag QR</button>
+              </div>
+            </div>
+            <div id="evQrTypesList" class="flex flex-wrap gap-1.5"></div>
+            <div class="flex gap-2">
+              <input type="text" id="newQrLabelInput" placeholder="e.g. Lunch QR, Goodies QR..." class="clean-input flex-grow px-2.5 py-1.5 rounded-lg text-xs">
+              <button type="button" id="addQrTypeBtn" class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-medium">Add QR</button>
+            </div>
+          </div>
+
+          <!-- Per-Event Payment Details (Cloudinary QR Only) -->
+          <div class="p-3 rounded-xl bg-zinc-900/50 border border-zinc-800 space-y-2.5">
+            <label class="block text-xs font-semibold text-zinc-200">Payment Receiver Details (For Paid Events)</label>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-zinc-400 mb-1">Receiver / Person Name</label>
+                <input type="text" id="evPayeeName" placeholder="e.g. Payal Yadav" class="clean-input w-full px-2.5 py-1.5 rounded-lg text-xs">
+              </div>
+              <div>
+                <label class="block text-zinc-400 mb-1">UPI ID</label>
+                <input type="text" id="evUpiId" placeholder="e.g. name@okaxis" class="clean-input w-full px-2.5 py-1.5 rounded-lg text-xs font-mono">
+              </div>
+            </div>
+            <div class="space-y-1.5">
+              <label class="block text-zinc-400">Payment QR Image (Uploaded via Cloudinary only)</label>
+              <input type="file" id="evPaymentQrFile" accept="image/*" class="hidden">
+              <div class="flex items-center gap-3">
+                <img id="evQrPreview" src="" alt="Payment QR" class="hidden w-14 h-14 rounded-lg object-cover border border-zinc-700 bg-white">
+                <div class="flex-grow space-y-1">
+                  <div class="flex items-center gap-2">
+                    <button type="button" id="evUploadQrBtn" class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-1.5">
+                      <i class="ph ph-cloud-arrow-up text-sm"></i>
+                      <span>Upload QR to Cloudinary</span>
+                    </button>
+                    <button type="button" id="evClearQrBtn" class="hidden text-rose-400 hover:underline text-[11px]">Remove</button>
+                  </div>
+                  <p id="evQrUploadStatus" class="text-[11px] text-zinc-500">No custom QR uploaded (auto-generates from UPI ID if set).</p>
+                </div>
+              </div>
+            </div>
           </div>
 
           <button type="submit" id="submitCreateEventBtn" class="btn-primary w-full py-2.5 rounded-lg text-xs font-semibold">Publish Event</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- EDIT PAYMENT DETAILS MODAL -->
+    <div id="editPaymentModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+      <div class="solid-card w-full max-w-md rounded-2xl p-5 sm:p-6 border border-zinc-800 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+          <div>
+            <h3 class="text-sm font-semibold text-zinc-100">Edit Event Payment Details</h3>
+            <p id="editPaymentEventTitle" class="text-[11px] text-zinc-400 mt-0.5"></p>
+          </div>
+          <button type="button" id="closeEditPaymentModalBtn" class="text-zinc-400 hover:text-white p-1"><i class="ph-bold ph-x text-sm"></i></button>
+        </div>
+
+        <form id="editPaymentForm" class="space-y-3 text-xs">
+          <div>
+            <label class="block text-zinc-400 mb-1">Payment Receiver / Person Name <span class="text-rose-500">*</span></label>
+            <input type="text" id="payEditPayeeName" required placeholder="e.g. Payal Yadav" class="clean-input w-full px-3 py-2 rounded-lg text-xs">
+          </div>
+          <div>
+            <label class="block text-zinc-400 mb-1">UPI ID <span class="text-rose-500">*</span></label>
+            <input type="text" id="payEditUpiId" required placeholder="e.g. payalyadav210106@okaxis" class="clean-input w-full px-3 py-2 rounded-lg text-xs font-mono">
+          </div>
+          <div class="space-y-1.5">
+            <label class="block text-zinc-400">Payment QR Code (Cloudinary Upload Only)</label>
+            <input type="file" id="payEditQrFile" accept="image/*" class="hidden">
+            <div class="flex items-center gap-3 p-2.5 rounded-lg bg-zinc-900/60 border border-zinc-800">
+              <img id="payEditQrPreview" src="" alt="Payment QR" class="hidden w-16 h-16 rounded-lg object-cover border border-zinc-700 bg-white">
+              <div class="flex-grow space-y-1">
+                <div class="flex items-center gap-2">
+                  <button type="button" id="payEditUploadQrBtn" class="btn-secondary px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-1.5">
+                    <i class="ph ph-cloud-arrow-up text-sm"></i>
+                    <span>Upload QR to Cloudinary</span>
+                  </button>
+                  <button type="button" id="payEditClearQrBtn" class="hidden text-rose-400 hover:underline text-[11px]">Remove</button>
+                </div>
+                <p id="payEditQrStatus" class="text-[11px] text-zinc-500">Upload a UPI QR image through Cloudinary.</p>
+              </div>
+            </div>
+          </div>
+          <button type="submit" id="submitEditPaymentBtn" class="btn-primary w-full py-2.5 rounded-lg text-xs font-semibold">Save Payment Details</button>
         </form>
       </div>
     </div>

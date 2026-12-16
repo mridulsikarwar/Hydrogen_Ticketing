@@ -303,7 +303,7 @@
           <div class="flex items-center gap-3">
             <div id="modalUpiQr" class="bg-white p-1.5 rounded-lg flex-shrink-0"></div>
             <div class="text-[11px] text-zinc-400 space-y-1">
-              <p>Pay via any UPI app to:</p>
+              <p>Pay to: <strong id="modalPayeeName" class="text-zinc-200"></strong></p>
               <p id="modalUpiId" class="font-mono text-zinc-200 font-semibold select-all"></p>
               <a id="modalUpiLink" href="#" class="inline-flex items-center space-x-1 text-indigo-400 hover:underline">
                 <i class="ph ph-arrow-up-right"></i>
@@ -340,6 +340,8 @@
           </div>
 
           <div class="p-5 flex flex-col items-center text-center">
+            <div id="tktQrTabs" class="hidden flex flex-wrap justify-center gap-1.5 mb-3 w-full"></div>
+            <p id="tktQrTypeLabel" class="text-[11px] font-semibold uppercase tracking-wider text-indigo-400 mb-2">Entry QR</p>
             <div id="tktQrContainer" class="bg-white p-3 rounded-xl border border-zinc-200 shadow-sm"></div>
             <p id="tktTokenDisplay" class="mt-2.5 font-mono text-xs font-semibold text-zinc-700 dark:text-zinc-300 tracking-wider"></p>
             <div id="tktStatusBadge" class="mt-2 px-3 py-1 rounded-full text-xs font-medium flex items-center space-x-1.5"></div>

@@ -11,6 +11,41 @@ let isScannerRunning = false;
 let isProcessingScan = false;
 let audioCtx = null;
 let recentScans = [];
+let editingEventId = null;
+let modalQrTypes = [{ key: 'entry', label: 'Entry QR' }];
+let modalPaymentQrUrl = null;
+let payEditEventId = null;
+let payEditQrUrl = null;
+let cloudinaryConfig = {
+  cloudName: (typeof APP_CONFIG !== 'undefined' && APP_CONFIG.cloudinaryCloudName) || '',
+  uploadPreset: (typeof APP_CONFIG !== 'undefined' && APP_CONFIG.cloudinaryUploadPreset) || ''
+};
+
+function normalizeQrKey(label) {
+  const clean = String(label || '').trim().toLowerCase();
+  if (clean === 'entry' || clean === 'entry qr') return 'entry';
+  return clean.replace(/[^a-z0-9]+/g, '_').replace(/(^_|_$)/g, '') || 'qr_' + Math.random().toString(36).slice(2, 6);
+}
+
+function getEventQrTypes(ev) {
+  const raw = ev?.qr_types;
+  if (Array.isArray(raw) && raw.length > 0) {
+    return raw.map(item => {
+      if (typeof item === 'string') return { key: normalizeQrKey(item), label: item };
+      return { key: item.key || normalizeQrKey(item.label), label: item.label || item.key || 'Entry QR' };
+    });
+  }
+  return [{ key: 'entry', label: 'Entry QR' }];
+}
+
+function getActiveEvent() {
+  return managedEvents.find(e => e.id === activeEventId) || null;
+}
+
+function getAttendanceList(reg) {
+  if (!reg || !reg.attendance) return [];
+  return Array.isArray(reg.attendance) ? reg.attendance : [reg.attendance];
+}
 
 function escapeHtml(val) {
   return String(val ?? '')
@@ -208,6 +243,7 @@ async function verifyAdminAndLoad() {
 
   showDashboard();
   if (!alreadyLoaded) {
+    await loadCloudinaryConfig();
     await loadClubs();
     await loadManagedEvents();
     if (adminRow.role === 'super_admin') {
@@ -277,8 +313,121 @@ async function loadManagedEvents() {
     }
   }
 
+  populateScannerQrSelect();
+  renderPaymentReceiverCard();
   renderAdminEventsGrid();
   await loadActiveEventRegistrations();
+}
+
+function populateScannerQrSelect() {
+  const sel = document.getElementById('scannerQrTypeSelect');
+  if (!sel) return;
+  const ev = getActiveEvent();
+  const qrTypes = getEventQrTypes(ev);
+  const prev = sel.value;
+  sel.innerHTML = qrTypes.map(q => `<option value="${escapeHtml(q.key)}">${escapeHtml(q.label)}</option>`).join('');
+  if (prev && qrTypes.some(q => q.key === prev)) {
+    sel.value = prev;
+  }
+}
+
+function renderPaymentReceiverCard() {
+  const ev = getActiveEvent();
+  const nameEl = document.getElementById('payCardPayeeName');
+  const upiEl = document.getElementById('payCardUpiId');
+  const qrBox = document.getElementById('payCardQrBox');
+  const editBtn = document.getElementById('openEditPaymentBtn');
+  if (!nameEl || !upiEl || !qrBox) return;
+
+  if (!ev) {
+    nameEl.textContent = 'No Active Event';
+    upiEl.textContent = '—';
+    qrBox.innerHTML = '<i class="ph ph-qr-code text-xl text-zinc-500"></i>';
+    if (editBtn) editBtn.disabled = true;
+    return;
+  }
+  if (editBtn) editBtn.disabled = false;
+
+  const fallbackName = (typeof APP_CONFIG !== 'undefined' && APP_CONFIG.upiPayeeName) || 'Default Receiver';
+  const fallbackUpi = (typeof APP_CONFIG !== 'undefined' && APP_CONFIG.upiId) || 'Not configured';
+  nameEl.textContent = ev.payment_payee_name || fallbackName;
+  upiEl.textContent = ev.upi_id || fallbackUpi;
+
+  if (ev.payment_qr_url) {
+    qrBox.innerHTML = `<img src="${escapeHtml(ev.payment_qr_url)}" alt="Payment QR" class="w-full h-full object-cover bg-white">`;
+  } else {
+    qrBox.innerHTML = '<i class="ph ph-qr-code text-xl text-zinc-500"></i>';
+  }
+}
+
+async function loadCloudinaryConfig() {
+  try {
+    const { data } = await supabase
+      .from('system_config')
+      .select('key, value')
+      .in('key', ['cloudinary_cloud_name', 'cloudinary_upload_preset']);
+    if (Array.isArray(data)) {
+      data.forEach(row => {
+        if (row.key === 'cloudinary_cloud_name' && row.value) cloudinaryConfig.cloudName = row.value;
+        if (row.key === 'cloudinary_upload_preset' && row.value) cloudinaryConfig.uploadPreset = row.value;
+      });
+    }
+  } catch (e) {}
+
+  const cnInput = document.getElementById('cldCloudName');
+  const prInput = document.getElementById('cldUploadPreset');
+  if (cnInput) cnInput.value = cloudinaryConfig.cloudName || '';
+  if (prInput) prInput.value = cloudinaryConfig.uploadPreset || '';
+}
+
+async function saveCloudinaryConfig(e) {
+  e.preventDefault();
+  if (currentAdmin?.role !== 'super_admin') return;
+  const cloudName = document.getElementById('cldCloudName').value.trim();
+  const uploadPreset = document.getElementById('cldUploadPreset').value.trim();
+  try {
+    const rows = [
+      { key: 'cloudinary_cloud_name', value: cloudName, updated_at: new Date().toISOString() },
+      { key: 'cloudinary_upload_preset', value: uploadPreset, updated_at: new Date().toISOString() }
+    ];
+    const { error } = await supabase.from('system_config').upsert(rows, { onConflict: 'key' });
+    if (error) throw error;
+    cloudinaryConfig.cloudName = cloudName;
+    cloudinaryConfig.uploadPreset = uploadPreset;
+    showAdminAlert('Cloudinary settings saved.', 'success');
+  } catch (err) {
+    showAdminAlert(err.message || 'Failed to save Cloudinary config', 'error');
+  }
+}
+
+async function uploadQrToCloudinary(file) {
+  if (!cloudinaryConfig.cloudName || !cloudinaryConfig.uploadPreset) {
+    throw new Error('Cloudinary is not configured yet. Ask Super Admin to set Cloud Name & Upload Preset under Club Presidents.');
+  }
+  if (!file.type || !file.type.startsWith('image/')) {
+    throw new Error('Please select a valid image file (PNG, JPG, WebP).');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('QR image must be under 5 MB.');
+  }
+
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('upload_preset', cloudinaryConfig.uploadPreset);
+  formData.append('folder', 'festive-payment-qrs');
+
+  const res = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudinaryConfig.cloudName)}/image/upload`, {
+    method: 'POST',
+    body: formData
+  });
+  const data = await res.json();
+  if (!res.ok || !data.secure_url) {
+    throw new Error(data.error?.message || 'Cloudinary upload failed.');
+  }
+  if (!data.secure_url.startsWith('https://res.cloudinary.com/')) {
+    throw new Error('Invalid Cloudinary URL returned.');
+  }
+  return data.secure_url;
 }
 
 async function loadActiveEventRegistrations() {
@@ -304,7 +453,8 @@ async function loadActiveEventRegistrations() {
 
 function updateStatsAndTables() {
   const total = eventRegistrations.length;
-  const present = eventRegistrations.filter(r => Array.isArray(r.attendance) ? r.attendance.length > 0 : !!r.attendance).length;
+  const activeQrKey = document.getElementById('scannerQrTypeSelect')?.value || getEventQrTypes(getActiveEvent())[0]?.key || 'entry';
+  const present = eventRegistrations.filter(r => getAttendanceList(r).some(a => (a.qr_type || 'entry') === activeQrKey)).length;
   const pending = Math.max(0, total - present);
   const rate = total > 0 ? Math.round((present / total) * 100) : 0;
 
@@ -340,6 +490,7 @@ function renderAdminEventsGrid() {
   grid.innerHTML = managedEvents.map(ev => {
     const dateStr = new Date(ev.start_time).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     const isSelected = ev.id === activeEventId;
+    const qrList = getEventQrTypes(ev);
     return `
       <div class="solid-card rounded-xl p-4 space-y-3 border ${isSelected ? 'border-indigo-500/60' : 'border-zinc-800'}">
         <div class="flex items-start justify-between gap-2">
@@ -356,12 +507,17 @@ function renderAdminEventsGrid() {
           <span>Format: ${escapeHtml(ev.participation_type)} (${ev.min_team_size}-${ev.max_team_size})</span>
           <span>PW: ₹${escapeHtml(ev.pw_fee)} / Guest: ₹${escapeHtml(ev.guest_fee)}</span>
         </div>
-        <div class="flex gap-2 pt-2 border-t border-zinc-800">
+        <div class="flex flex-wrap gap-1">
+          ${qrList.map(q => `<span class="px-1.5 py-0.5 rounded text-[10px] bg-zinc-800/80 text-zinc-300 border border-zinc-700/60">${escapeHtml(q.label)}</span>`).join('')}
+        </div>
+        <div class="flex flex-wrap gap-1.5 pt-2 border-t border-zinc-800">
           <button type="button" onclick="selectActiveEvent('${escapeHtml(ev.id)}')" class="btn-secondary flex-1 py-1.5 rounded-lg text-xs font-medium">${isSelected ? 'Selected' : 'Manage Gate'}</button>
-          <button type="button" onclick="toggleEventOpen('${escapeHtml(ev.id)}', ${ev.registration_open ? 'false' : 'true'})" class="px-3 py-1.5 rounded-lg text-xs font-medium ${ev.registration_open ? 'bg-rose-600/20 text-rose-400 border border-rose-800/50' : 'bg-emerald-600/20 text-emerald-400 border border-emerald-800/50'}">
+          <button type="button" onclick="openEditEventModal('${escapeHtml(ev.id)}')" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-600/20 text-indigo-300 border border-indigo-700/50 hover:bg-indigo-600/30" title="Edit event">Edit</button>
+          <button type="button" onclick="openEditPaymentModal('${escapeHtml(ev.id)}')" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-600/20 text-amber-300 border border-amber-700/50 hover:bg-amber-600/30" title="Edit payment details"><i class="ph ph-currency-inr"></i></button>
+          <button type="button" onclick="toggleEventOpen('${escapeHtml(ev.id)}', ${ev.registration_open ? 'false' : 'true'})" class="px-2.5 py-1.5 rounded-lg text-xs font-medium ${ev.registration_open ? 'bg-rose-600/20 text-rose-400 border border-rose-800/50' : 'bg-emerald-600/20 text-emerald-400 border border-emerald-800/50'}">
             ${ev.registration_open ? 'Pause' : 'Resume'}
           </button>
-          ${isSuperAdmin ? `<button type="button" onclick="deleteEvent('${escapeHtml(ev.id)}')" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-950/60 hover:bg-rose-900/60 text-rose-400 border border-rose-800/50 transition-colors" title="Delete event"><i class="ph-bold ph-trash"></i></button>` : ''}
+          ${isSuperAdmin ? `<button type="button" onclick="deleteEvent('${escapeHtml(ev.id)}')" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-950/60 hover:bg-rose-900/60 text-rose-400 border border-rose-800/50 transition-colors" title="Delete event"><i class="ph-bold ph-trash"></i></button>` : ''}
         </div>
       </div>
     `;
@@ -371,6 +527,8 @@ function renderAdminEventsGrid() {
 window.selectActiveEvent = async function (eventId) {
   activeEventId = eventId;
   if (activeEventSelect) activeEventSelect.value = eventId;
+  populateScannerQrSelect();
+  renderPaymentReceiverCard();
   renderAdminEventsGrid();
   await loadActiveEventRegistrations();
   switchTab('scanner');
@@ -400,6 +558,186 @@ window.deleteEvent = async function (eventId) {
   await loadManagedEvents();
 };
 
+function renderModalQrTypes() {
+  const box = document.getElementById('evQrTypesList');
+  if (!box) return;
+  box.innerHTML = modalQrTypes.map((q, idx) => `
+    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[11px] font-medium">
+      <span>${escapeHtml(q.label)}</span>
+      ${modalQrTypes.length > 1 ? `<button type="button" onclick="removeModalQrType(${idx})" class="text-indigo-300 hover:text-rose-400 ml-0.5">&times;</button>` : ''}
+    </span>
+  `).join('');
+}
+
+window.removeModalQrType = function (idx) {
+  if (modalQrTypes.length <= 1) return;
+  modalQrTypes.splice(idx, 1);
+  renderModalQrTypes();
+};
+
+function addModalQrType(label) {
+  const clean = String(label || '').trim();
+  if (!clean) return;
+  const key = normalizeQrKey(clean);
+  if (modalQrTypes.some(q => q.key === key || q.label.toLowerCase() === clean.toLowerCase())) {
+    showAdminAlert(`"${clean}" QR checkpoint already exists.`, 'info');
+    return;
+  }
+  modalQrTypes.push({ key, label: clean });
+  renderModalQrTypes();
+}
+
+function updateModalQrPreview(url, statusText) {
+  const img = document.getElementById('evQrPreview');
+  const clearBtn = document.getElementById('evClearQrBtn');
+  const statusEl = document.getElementById('evQrUploadStatus');
+  if (url) {
+    img.src = url;
+    img.classList.remove('hidden');
+    clearBtn.classList.remove('hidden');
+    statusEl.textContent = statusText || 'Uploaded to Cloudinary.';
+  } else {
+    img.src = '';
+    img.classList.add('hidden');
+    clearBtn.classList.add('hidden');
+    statusEl.textContent = statusText || 'No custom QR uploaded (auto-generates from UPI ID if set).';
+  }
+}
+
+function toLocalDatetimeInputValue(isoStr) {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  const offset = d.getTimezoneOffset();
+  const local = new Date(d.getTime() - offset * 60000);
+  return local.toISOString().slice(0, 16);
+}
+
+function openCreateEventModal() {
+  editingEventId = null;
+  document.getElementById('createEventForm').reset();
+  document.getElementById('eventModalTitle').textContent = 'Create New Club Event';
+  document.getElementById('submitCreateEventBtn').textContent = 'Publish Event';
+
+  document.getElementById('eventImmutableNotice').classList.add('hidden');
+  document.getElementById('evPwFeeLock').classList.add('hidden');
+  document.getElementById('evGuestFeeLock').classList.add('hidden');
+  document.getElementById('evPwFee').disabled = false;
+  document.getElementById('evGuestFee').disabled = false;
+  document.getElementById('evAllowPw').disabled = false;
+  document.getElementById('evAllowGuests').disabled = false;
+  document.getElementById('evClubId').disabled = false;
+
+  modalQrTypes = [{ key: 'entry', label: 'Entry QR' }];
+  renderModalQrTypes();
+  modalPaymentQrUrl = null;
+  updateModalQrPreview(null);
+  document.getElementById('createEventModal').classList.remove('hidden');
+}
+
+window.openEditEventModal = function (eventId) {
+  const ev = managedEvents.find(e => e.id === eventId);
+  if (!ev) return;
+  editingEventId = ev.id;
+
+  document.getElementById('eventModalTitle').textContent = 'Edit Event';
+  document.getElementById('submitCreateEventBtn').textContent = 'Save Changes';
+
+  document.getElementById('evClubId').value = ev.club_id;
+  document.getElementById('evClubId').disabled = currentAdmin?.role !== 'super_admin';
+  document.getElementById('evVenue').value = ev.venue || '';
+  document.getElementById('evTitle').value = ev.title || '';
+  document.getElementById('evDesc').value = ev.description || '';
+  document.getElementById('evStartTime').value = toLocalDatetimeInputValue(ev.start_time);
+  document.getElementById('evMaxCapacity').value = ev.max_capacity ?? '';
+  document.getElementById('evPartType').value = ev.participation_type || 'solo';
+  document.getElementById('evMinTeam').value = ev.min_team_size || 1;
+  document.getElementById('evMaxTeam').value = ev.max_team_size || 1;
+
+  // Lock immutable fields once set
+  document.getElementById('evPwFee').value = ev.pw_fee ?? 0;
+  document.getElementById('evGuestFee').value = ev.guest_fee ?? 0;
+  document.getElementById('evAllowPw').checked = !!ev.allow_pw_members;
+  document.getElementById('evAllowGuests').checked = !!ev.allow_guests;
+
+  document.getElementById('evPwFee').disabled = true;
+  document.getElementById('evGuestFee').disabled = true;
+  document.getElementById('evAllowPw').disabled = true;
+  document.getElementById('evAllowGuests').disabled = true;
+  document.getElementById('eventImmutableNotice').classList.remove('hidden');
+  document.getElementById('evPwFeeLock').classList.remove('hidden');
+  document.getElementById('evGuestFeeLock').classList.remove('hidden');
+
+  modalQrTypes = getEventQrTypes(ev).map(q => ({ ...q }));
+  renderModalQrTypes();
+
+  document.getElementById('evPayeeName').value = ev.payment_payee_name || '';
+  document.getElementById('evUpiId').value = ev.upi_id || '';
+  modalPaymentQrUrl = ev.payment_qr_url || null;
+  updateModalQrPreview(modalPaymentQrUrl, modalPaymentQrUrl ? 'Cloudinary QR active.' : null);
+
+  document.getElementById('createEventModal').classList.remove('hidden');
+};
+
+function updatePayEditQrPreview(url, statusText) {
+  const img = document.getElementById('payEditQrPreview');
+  const clearBtn = document.getElementById('payEditClearQrBtn');
+  const statusEl = document.getElementById('payEditQrStatus');
+  if (url) {
+    img.src = url;
+    img.classList.remove('hidden');
+    clearBtn.classList.remove('hidden');
+    statusEl.textContent = statusText || 'Uploaded to Cloudinary.';
+  } else {
+    img.src = '';
+    img.classList.add('hidden');
+    clearBtn.classList.add('hidden');
+    statusEl.textContent = statusText || 'Upload a UPI QR image through Cloudinary.';
+  }
+}
+
+window.openEditPaymentModal = function (eventId) {
+  const targetId = eventId || activeEventId;
+  const ev = managedEvents.find(e => e.id === targetId);
+  if (!ev) {
+    showAdminAlert('Select an active event first.', 'error');
+    return;
+  }
+  payEditEventId = ev.id;
+  document.getElementById('editPaymentEventTitle').textContent = ev.title;
+  document.getElementById('payEditPayeeName').value = ev.payment_payee_name || '';
+  document.getElementById('payEditUpiId').value = ev.upi_id || '';
+  payEditQrUrl = ev.payment_qr_url || null;
+  updatePayEditQrPreview(payEditQrUrl, payEditQrUrl ? 'Cloudinary QR active.' : null);
+  document.getElementById('editPaymentModal').classList.remove('hidden');
+};
+
+async function handleSavePaymentDetails(e) {
+  e.preventDefault();
+  if (!payEditEventId) return;
+  const btn = document.getElementById('submitEditPaymentBtn');
+  btn.disabled = true;
+  try {
+    const payment_payee_name = document.getElementById('payEditPayeeName').value.trim();
+    const upi_id = document.getElementById('payEditUpiId').value.trim();
+    const { error } = await supabase
+      .from('events')
+      .update({
+        payment_payee_name: payment_payee_name || null,
+        upi_id: upi_id || null,
+        payment_qr_url: payEditQrUrl || null
+      })
+      .eq('id', payEditEventId);
+    if (error) throw error;
+    document.getElementById('editPaymentModal').classList.add('hidden');
+    showAdminAlert('Payment details updated!', 'success');
+    await loadManagedEvents();
+  } catch (err) {
+    showAdminAlert(err.message || 'Failed to update payment details', 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function handleCreateEvent(e) {
   e.preventDefault();
   const btn = document.getElementById('submitCreateEventBtn');
@@ -411,38 +749,74 @@ async function handleCreateEvent(e) {
     const minTeam = Math.max(1, Number(document.getElementById('evMinTeam').value || 1));
     const maxTeam = Math.max(minTeam, Number(document.getElementById('evMaxTeam').value || minTeam));
     const maxCapVal = document.getElementById('evMaxCapacity').value;
+    const payeeName = document.getElementById('evPayeeName').value.trim();
+    const upiId = document.getElementById('evUpiId').value.trim();
 
-    const { data, error } = await supabase
-      .from('events')
-      .insert({
+    if (modalQrTypes.length === 0) {
+      modalQrTypes = [{ key: 'entry', label: 'Entry QR' }];
+    }
+
+    if (editingEventId) {
+      // Edit mode: NEVER update pw_fee, guest_fee, allow_pw_members, allow_guests
+      const updatePayload = {
         club_id: clubId,
         title,
-        slug: slugify(title),
         description: document.getElementById('evDesc').value.trim(),
         venue: document.getElementById('evVenue').value.trim(),
         start_time: new Date(document.getElementById('evStartTime').value).toISOString(),
         participation_type: partType,
         min_team_size: partType === 'solo' ? 1 : minTeam,
         max_team_size: partType === 'solo' ? 1 : maxTeam,
-        pw_fee: Number(document.getElementById('evPwFee').value || 0),
-        guest_fee: Number(document.getElementById('evGuestFee').value || 0),
-        allow_pw_members: document.getElementById('evAllowPw').checked,
-        allow_guests: document.getElementById('evAllowGuests').checked,
         max_capacity: maxCapVal ? Number(maxCapVal) : null,
-        status: 'published',
-        created_by: currentAdmin.email
-      })
-      .select()
-      .single();
+        qr_types: modalQrTypes,
+        payment_payee_name: payeeName || null,
+        upi_id: upiId || null,
+        payment_qr_url: modalPaymentQrUrl || null
+      };
+      const { error } = await supabase.from('events').update(updatePayload).eq('id', editingEventId);
+      if (error) throw error;
+      document.getElementById('createEventModal').classList.add('hidden');
+      document.getElementById('createEventForm').reset();
+      editingEventId = null;
+      showAdminAlert(`Event "${title}" updated!`, 'success');
+      await loadManagedEvents();
+    } else {
+      const { data, error } = await supabase
+        .from('events')
+        .insert({
+          club_id: clubId,
+          title,
+          slug: slugify(title),
+          description: document.getElementById('evDesc').value.trim(),
+          venue: document.getElementById('evVenue').value.trim(),
+          start_time: new Date(document.getElementById('evStartTime').value).toISOString(),
+          participation_type: partType,
+          min_team_size: partType === 'solo' ? 1 : minTeam,
+          max_team_size: partType === 'solo' ? 1 : maxTeam,
+          pw_fee: Number(document.getElementById('evPwFee').value || 0),
+          guest_fee: Number(document.getElementById('evGuestFee').value || 0),
+          allow_pw_members: document.getElementById('evAllowPw').checked,
+          allow_guests: document.getElementById('evAllowGuests').checked,
+          max_capacity: maxCapVal ? Number(maxCapVal) : null,
+          qr_types: modalQrTypes,
+          payment_payee_name: payeeName || null,
+          upi_id: upiId || null,
+          payment_qr_url: modalPaymentQrUrl || null,
+          status: 'published',
+          created_by: currentAdmin.email
+        })
+        .select()
+        .single();
 
-    if (error) throw error;
-    document.getElementById('createEventModal').classList.add('hidden');
-    document.getElementById('createEventForm').reset();
-    activeEventId = data.id;
-    showAdminAlert(`Event "${title}" published!`, 'success');
-    await loadManagedEvents();
+      if (error) throw error;
+      document.getElementById('createEventModal').classList.add('hidden');
+      document.getElementById('createEventForm').reset();
+      activeEventId = data.id;
+      showAdminAlert(`Event "${title}" published!`, 'success');
+      await loadManagedEvents();
+    }
   } catch (err) {
-    showAdminAlert(err.message || 'Failed to create event', 'error');
+    showAdminAlert(err.message || 'Failed to save event', 'error');
   } finally {
     btn.disabled = false;
   }
@@ -474,15 +848,21 @@ async function stopCamera() {
   }
 }
 
-async function verifyAndMarkTicket(qrData) {
+async function verifyAndMarkTicket(qrData, forcedQrType = null) {
   if (!activeEventId) {
     showAdminAlert('Select or create an Active Event first.', 'error');
     return;
   }
 
+  const ev = getActiveEvent();
+  const qrTypes = getEventQrTypes(ev);
+  const selectedQrType = forcedQrType || document.getElementById('scannerQrTypeSelect')?.value || qrTypes[0]?.key || 'entry';
+  const selectedQrLabel = qrTypes.find(q => q.key === selectedQrType)?.label || selectedQrType;
+
   let ticketToken = null;
   let registrationId = null;
   let qrEventId = null;
+  let scannedQrType = null;
   const clean = String(qrData || '').trim();
 
   try {
@@ -491,6 +871,7 @@ async function verifyAndMarkTicket(qrData) {
       ticketToken = parsed.ticket_token || null;
       registrationId = parsed.registration_id || null;
       qrEventId = parsed.event_id || null;
+      scannedQrType = parsed.qr_type || null;
     }
   } catch (e) {
     if (clean.toUpperCase().startsWith('TKT-')) ticketToken = clean.toUpperCase();
@@ -499,6 +880,13 @@ async function verifyAndMarkTicket(qrData) {
   if (qrEventId && qrEventId !== activeEventId) {
     playErrorBuzzer();
     renderScanBox('error', { message: 'This ticket belongs to a DIFFERENT event!' });
+    return;
+  }
+
+  if (scannedQrType && scannedQrType !== selectedQrType) {
+    const scannedLabel = qrTypes.find(q => q.key === scannedQrType)?.label || scannedQrType;
+    playErrorBuzzer();
+    renderScanBox('error', { message: `Wrong QR type! Scanned "${scannedLabel}", but scanner is set to "${selectedQrLabel}".` });
     return;
   }
 
@@ -530,11 +918,12 @@ async function verifyAndMarkTicket(qrData) {
     return;
   }
 
-  const alreadyAtt = Array.isArray(reg.attendance) ? reg.attendance[0] : reg.attendance;
+  const attendanceList = getAttendanceList(reg);
+  const alreadyAtt = attendanceList.find(a => (a.qr_type || 'entry') === selectedQrType);
   if (alreadyAtt) {
     playErrorBuzzer();
-    renderScanBox('duplicate', { reg, scannedAt: alreadyAtt.scanned_at });
-    addRecentScan(reg, 'DUPLICATE');
+    renderScanBox('duplicate', { reg, scannedAt: alreadyAtt.scanned_at, qrLabel: selectedQrLabel });
+    addRecentScan(reg, `DUPLICATE (${selectedQrLabel})`);
     return;
   }
 
@@ -542,6 +931,7 @@ async function verifyAndMarkTicket(qrData) {
   const { error } = await supabase.from('attendance').insert({
     registration_id: reg.id,
     event_id: activeEventId,
+    qr_type: selectedQrType,
     status: 'Present',
     scanned_at: scanTime,
     scanned_by: currentAdmin.email
@@ -549,13 +939,13 @@ async function verifyAndMarkTicket(qrData) {
 
   if (error) {
     playErrorBuzzer();
-    renderScanBox('duplicate', { reg, scannedAt: scanTime });
+    renderScanBox('duplicate', { reg, scannedAt: scanTime, qrLabel: selectedQrLabel });
     return;
   }
 
   playSuccessChime();
-  renderScanBox('success', { reg, scannedAt: scanTime });
-  addRecentScan(reg, 'VERIFIED');
+  renderScanBox('success', { reg, scannedAt: scanTime, qrLabel: selectedQrLabel });
+  addRecentScan(reg, `VERIFIED (${selectedQrLabel})`);
   await loadActiveEventRegistrations();
 }
 
@@ -566,7 +956,7 @@ function renderScanBox(type, data) {
     const att = data.reg.attendees || {};
     box.className = 'solid-card rounded-xl p-6 text-center border border-emerald-600/50 bg-emerald-950/20';
     box.innerHTML = `
-      <span class="px-2.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300">ENTRY APPROVED</span>
+      <span class="px-2.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300">${escapeHtml((data.qrLabel || 'ENTRY').toUpperCase())} APPROVED</span>
       <h3 class="text-base font-semibold text-white mt-2">${escapeHtml(att.name)}</h3>
       <p class="text-xs font-mono text-zinc-400">${escapeHtml(att.enrollment_id)}</p>
       ${data.reg.teams ? `<p class="text-xs text-indigo-400 mt-1">Team: ${escapeHtml(data.reg.teams.team_name)}</p>` : ''}
@@ -576,7 +966,7 @@ function renderScanBox(type, data) {
     const att = data.reg.attendees || {};
     box.className = 'solid-card rounded-xl p-6 text-center border border-rose-600/50 bg-rose-950/20';
     box.innerHTML = `
-      <span class="px-2.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/20 text-rose-300">DUPLICATE SCAN REJECTED</span>
+      <span class="px-2.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/20 text-rose-300">${escapeHtml((data.qrLabel || 'ENTRY').toUpperCase())} DUPLICATE REJECTED</span>
       <h3 class="text-base font-semibold text-white mt-2">${escapeHtml(att.name)}</h3>
       <p class="text-xs text-rose-300 mt-1">Already scanned at ${escapeHtml(new Date(data.scannedAt).toLocaleTimeString())}</p>
     `;
@@ -658,14 +1048,34 @@ window.setPaymentStatus = async function (regId, statusVal) {
 };
 
 function renderDatasheetTable() {
+  const head = document.getElementById('datasheetHead');
   const body = document.getElementById('datasheetBody');
   if (!body) return;
+  const ev = getActiveEvent();
+  const qrTypes = getEventQrTypes(ev);
+
+  if (head) {
+    head.innerHTML = `
+      <tr>
+        <th class="py-2.5 px-3">ID</th>
+        <th class="py-2.5 px-3">Name</th>
+        <th class="py-2.5 px-3">Team</th>
+        <th class="py-2.5 px-3">Phone</th>
+        <th class="py-2.5 px-3">Email</th>
+        <th class="py-2.5 px-3">Payment</th>
+        ${qrTypes.map(q => `<th class="py-2.5 px-3">${escapeHtml(q.label)}</th>`).join('')}
+        <th class="py-2.5 px-3 text-center">Actions</th>
+      </tr>
+    `;
+  }
+
   const q = (document.getElementById('tableSearch')?.value || '').toLowerCase().trim();
   const statusFilter = document.getElementById('filterStatus')?.value || 'ALL';
 
   const filtered = eventRegistrations.filter(r => {
     const att = r.attendees || {};
-    const isPresent = Array.isArray(r.attendance) ? r.attendance.length > 0 : !!r.attendance;
+    const attendanceList = getAttendanceList(r);
+    const isPresent = attendanceList.length > 0;
     const attStatus = isPresent ? 'Present' : 'Not Scanned';
     const matchQ = !q
       || (att.name && att.name.toLowerCase().includes(q))
@@ -677,14 +1087,31 @@ function renderDatasheetTable() {
   });
 
   document.getElementById('recordCount').textContent = filtered.length;
+  const colCount = 7 + qrTypes.length;
   if (filtered.length === 0) {
-    body.innerHTML = '<tr><td colspan="8" class="py-8 text-center text-zinc-500">No registrations match your filter.</td></tr>';
+    body.innerHTML = `<tr><td colspan="${colCount}" class="py-8 text-center text-zinc-500">No registrations match your filter.</td></tr>`;
     return;
   }
 
   body.innerHTML = filtered.map(r => {
     const att = r.attendees || {};
-    const isPresent = Array.isArray(r.attendance) ? r.attendance.length > 0 : !!r.attendance;
+    const attendanceList = getAttendanceList(r);
+    const qrCells = qrTypes.map(qt => {
+      const scanRec = attendanceList.find(a => (a.qr_type || 'entry') === qt.key);
+      if (scanRec) {
+        const t = scanRec.scanned_at ? new Date(scanRec.scanned_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        return `<td class="py-2.5 px-3"><span class="text-emerald-400 font-medium">Present</span>${t ? `<span class="block text-[10px] text-zinc-500">${escapeHtml(t)}</span>` : ''}</td>`;
+      }
+      return `
+        <td class="py-2.5 px-3">
+          <div class="flex items-center gap-1.5">
+            <span class="text-zinc-500">Not Scanned</span>
+            <button type="button" onclick="verifyAndMarkTicket('${escapeHtml(r.ticket_token)}', '${escapeHtml(qt.key)}')" class="px-1.5 py-0.5 rounded bg-emerald-600/80 hover:bg-emerald-500 text-white text-[10px]" title="Check in ${escapeHtml(qt.label)}">In</button>
+          </div>
+        </td>
+      `;
+    }).join('');
+
     return `
       <tr>
         <td class="py-2.5 px-3 font-mono text-zinc-300">${escapeHtml(att.enrollment_id)}</td>
@@ -693,12 +1120,11 @@ function renderDatasheetTable() {
         <td class="py-2.5 px-3 font-mono text-zinc-400">${escapeHtml(att.phone)}</td>
         <td class="py-2.5 px-3 text-zinc-400">${escapeHtml(r.attendee_email)}</td>
         <td class="py-2.5 px-3">${Number(r.amount_paid) > 0 ? `₹${escapeHtml(r.amount_paid)} (${escapeHtml(r.payment_status)})` : 'Free'}</td>
-        <td class="py-2.5 px-3">${isPresent ? '<span class="text-emerald-400 font-medium">Present</span>' : '<span class="text-zinc-500">Not Scanned</span>'}</td>
+        ${qrCells}
         <td class="py-2.5 px-3 text-center space-x-1">
-          ${!isPresent ? `<button onclick="verifyAndMarkTicket('${escapeHtml(r.ticket_token)}')" class="px-2 py-1 rounded bg-emerald-600 text-white text-[11px]">Check In</button>` : ''}
           ${(currentAdmin?.role === 'super_admin' || currentAdmin?.role === 'club_president')
             ? `<button onclick="deleteRegistration('${escapeHtml(r.id)}')" class="px-2 py-1 rounded text-rose-400 border border-rose-900/40 text-[11px]">Delete</button>`
-            : ''}
+            : '<span class="text-zinc-600">—</span>'}
         </td>
       </tr>
     `;
@@ -848,15 +1274,23 @@ function setupRealtimeSubscription() {
 
 function exportCsv() {
   if (eventRegistrations.length === 0) { showAdminAlert('No registrations to export.', 'error'); return; }
+  const ev = getActiveEvent();
+  const qrTypes = getEventQrTypes(ev);
   const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  let csv = 'Enrollment ID,Name,Team,Join Code,Phone,Email,Amount Paid,Payment Status,Ticket Token,Attendance\n';
+  const headers = ['Enrollment ID', 'Name', 'Team', 'Join Code', 'Phone', 'Email', 'Amount Paid', 'Payment Status', 'Ticket Token', ...qrTypes.map(q => q.label)];
+  let csv = headers.map(esc).join(',') + '\n';
+
   eventRegistrations.forEach(r => {
     const att = r.attendees || {};
-    const isPresent = Array.isArray(r.attendance) ? r.attendance.length > 0 : !!r.attendance;
+    const attendanceList = getAttendanceList(r);
+    const qrCols = qrTypes.map(qt => {
+      const scanRec = attendanceList.find(a => (a.qr_type || 'entry') === qt.key);
+      return scanRec ? `Present (${scanRec.scanned_at ? new Date(scanRec.scanned_at).toLocaleTimeString() : ''})` : 'Not Scanned';
+    });
     csv += [
       esc(att.enrollment_id), esc(att.name), esc(r.teams?.team_name || 'Solo'), esc(r.teams?.join_code || ''),
       esc(att.phone), esc(r.attendee_email), esc(r.amount_paid), esc(r.payment_status),
-      esc(r.ticket_token), esc(isPresent ? 'Present' : 'Not Scanned')
+      esc(r.ticket_token), ...qrCols.map(esc)
     ].join(',') + '\n';
   });
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -875,9 +1309,13 @@ function setupEventListeners() {
 
   activeEventSelect?.addEventListener('change', async () => {
     activeEventId = activeEventSelect.value || null;
+    populateScannerQrSelect();
+    renderPaymentReceiverCard();
     renderAdminEventsGrid();
     await loadActiveEventRegistrations();
   });
+
+  document.getElementById('scannerQrTypeSelect')?.addEventListener('change', updateStatsAndTables);
 
   document.getElementById('tabScannerBtn')?.addEventListener('click', () => switchTab('scanner'));
   document.getElementById('tabEventsBtn')?.addEventListener('click', () => switchTab('events'));
@@ -885,11 +1323,79 @@ function setupEventListeners() {
   document.getElementById('tabDataSheetBtn')?.addEventListener('click', () => switchTab('datasheet'));
   document.getElementById('tabPresidentsBtn')?.addEventListener('click', () => switchTab('presidents'));
 
-  document.getElementById('openCreateEventModalBtn')?.addEventListener('click', () => document.getElementById('createEventModal').classList.remove('hidden'));
+  document.getElementById('openCreateEventModalBtn')?.addEventListener('click', openCreateEventModal);
   document.getElementById('closeCreateEventModalBtn')?.addEventListener('click', () => document.getElementById('createEventModal').classList.add('hidden'));
   document.getElementById('createEventForm')?.addEventListener('submit', handleCreateEvent);
   document.getElementById('addPresidentForm')?.addEventListener('submit', handleAddPresident);
   document.getElementById('toggleOutsiderLoginBtn')?.addEventListener('click', toggleOutsiderLogin);
+  document.getElementById('cloudinaryConfigForm')?.addEventListener('submit', saveCloudinaryConfig);
+
+  // QR Checkpoints Builder in Create/Edit Event Modal
+  document.getElementById('addQrTypeBtn')?.addEventListener('click', () => {
+    const inp = document.getElementById('newQrLabelInput');
+    if (inp && inp.value.trim()) {
+      addModalQrType(inp.value);
+      inp.value = '';
+    }
+  });
+  document.querySelectorAll('.quick-qr-btn').forEach(btn => {
+    btn.addEventListener('click', () => addModalQrType(btn.dataset.quickQr));
+  });
+
+  // Cloudinary QR Upload in Create/Edit Event Modal
+  document.getElementById('evUploadQrBtn')?.addEventListener('click', () => document.getElementById('evPaymentQrFile')?.click());
+  document.getElementById('evClearQrBtn')?.addEventListener('click', () => {
+    modalPaymentQrUrl = null;
+    updateModalQrPreview(null);
+  });
+  document.getElementById('evPaymentQrFile')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const statusEl = document.getElementById('evQrUploadStatus');
+    const uploadBtn = document.getElementById('evUploadQrBtn');
+    if (statusEl) statusEl.textContent = 'Uploading to Cloudinary...';
+    if (uploadBtn) uploadBtn.disabled = true;
+    try {
+      const url = await uploadQrToCloudinary(file);
+      modalPaymentQrUrl = url;
+      updateModalQrPreview(url, 'Uploaded to Cloudinary.');
+    } catch (err) {
+      showAdminAlert(err.message || 'Cloudinary upload failed', 'error');
+      updateModalQrPreview(modalPaymentQrUrl);
+    } finally {
+      if (uploadBtn) uploadBtn.disabled = false;
+      e.target.value = '';
+    }
+  });
+
+  // Edit Payment Details Modal
+  document.getElementById('openEditPaymentBtn')?.addEventListener('click', () => openEditPaymentModal(activeEventId));
+  document.getElementById('closeEditPaymentModalBtn')?.addEventListener('click', () => document.getElementById('editPaymentModal').classList.add('hidden'));
+  document.getElementById('editPaymentForm')?.addEventListener('submit', handleSavePaymentDetails);
+  document.getElementById('payEditUploadQrBtn')?.addEventListener('click', () => document.getElementById('payEditQrFile')?.click());
+  document.getElementById('payEditClearQrBtn')?.addEventListener('click', () => {
+    payEditQrUrl = null;
+    updatePayEditQrPreview(null);
+  });
+  document.getElementById('payEditQrFile')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const statusEl = document.getElementById('payEditQrStatus');
+    const uploadBtn = document.getElementById('payEditUploadQrBtn');
+    if (statusEl) statusEl.textContent = 'Uploading to Cloudinary...';
+    if (uploadBtn) uploadBtn.disabled = true;
+    try {
+      const url = await uploadQrToCloudinary(file);
+      payEditQrUrl = url;
+      updatePayEditQrPreview(url, 'Uploaded to Cloudinary.');
+    } catch (err) {
+      showAdminAlert(err.message || 'Cloudinary upload failed', 'error');
+      updatePayEditQrPreview(payEditQrUrl);
+    } finally {
+      if (uploadBtn) uploadBtn.disabled = false;
+      e.target.value = '';
+    }
+  });
 
   document.getElementById('toggleCameraBtn')?.addEventListener('click', () => isScannerRunning ? stopCamera() : startCamera());
   document.getElementById('manualScanForm')?.addEventListener('submit', async (e) => {

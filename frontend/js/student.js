@@ -562,14 +562,21 @@ function openEventModal(eventId) {
   const payBox = document.getElementById('modalPaymentBox');
   if (fee > 0) {
     payBox.classList.remove('hidden');
+    const payeeName = ev.payment_payee_name || APP_CONFIG.upiPayeeName || 'Event Organizer';
     const upi = ev.upi_id || APP_CONFIG.upiId || 'payalyadav210106@okaxis';
     document.getElementById('modalFeeAmount').textContent = `₹${fee}`;
+    const payeeEl = document.getElementById('modalPayeeName');
+    if (payeeEl) payeeEl.textContent = payeeName;
     document.getElementById('modalUpiId').textContent = upi;
-    const upiUri = `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(ev.title)}&am=${fee}&cu=INR`;
+    const upiUri = `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(payeeName)}&am=${fee}&cu=INR`;
     document.getElementById('modalUpiLink').href = upiUri;
     const qrBox = document.getElementById('modalUpiQr');
     qrBox.innerHTML = '';
-    new QRCode(qrBox, { text: upiUri, width: 96, height: 96, colorDark: '#1e1b4b', colorLight: '#ffffff' });
+    if (ev.payment_qr_url) {
+      qrBox.innerHTML = `<img src="${escapeHtml(ev.payment_qr_url)}" alt="Payment QR" class="w-28 h-28 object-contain rounded">`;
+    } else {
+      new QRCode(qrBox, { text: upiUri, width: 96, height: 96, colorDark: '#1e1b4b', colorLight: '#ffffff' });
+    }
   } else {
     payBox.classList.add('hidden');
   }
@@ -697,6 +704,26 @@ async function confirmEventRegistration() {
   }
 }
 
+function getEventQrTypes(ev) {
+  const raw = ev?.qr_types;
+  if (Array.isArray(raw) && raw.length > 0) {
+    return raw.map(item => {
+      if (typeof item === 'string') {
+        const clean = item.trim().toLowerCase();
+        const key = (clean === 'entry' || clean === 'entry qr') ? 'entry' : clean.replace(/[^a-z0-9]+/g, '_').replace(/(^_|_$)/g, '');
+        return { key, label: item };
+      }
+      return { key: item.key || 'entry', label: item.label || item.key || 'Entry QR' };
+    });
+  }
+  return [{ key: 'entry', label: 'Entry QR' }];
+}
+
+function getAttendanceList(reg) {
+  if (!reg || !reg.attendance) return [];
+  return Array.isArray(reg.attendance) ? reg.attendance : [reg.attendance];
+}
+
 function renderMyPassesGrid() {
   const grid = document.getElementById('myPassesGrid');
   if (!grid) return;
@@ -711,7 +738,9 @@ function renderMyPassesGrid() {
 
   grid.innerHTML = myRegistrations.map(reg => {
     const ev = reg.events || {};
-    const isCheckedIn = Array.isArray(reg.attendance) ? reg.attendance.length > 0 : !!reg.attendance;
+    const attendanceList = getAttendanceList(reg);
+    const qrTypes = getEventQrTypes(ev);
+    const isCheckedIn = attendanceList.length > 0;
     const isPendingPay = reg.payment_status === 'pending_verification';
     const isRejected = reg.payment_status === 'rejected';
     const dateStr = ev.start_time ? new Date(ev.start_time).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -720,6 +749,13 @@ function renderMyPassesGrid() {
     if (isCheckedIn) badge = '<span class="px-2 py-0.5 rounded text-[10px] font-medium bg-indigo-950/60 text-indigo-300 border border-indigo-800/50">Checked In</span>';
     else if (isPendingPay) badge = '<span class="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-950/60 text-amber-400 border border-amber-800/50">Payment Pending</span>';
     else if (isRejected) badge = '<span class="px-2 py-0.5 rounded text-[10px] font-medium bg-rose-950/60 text-rose-400 border border-rose-800/50">Payment Rejected</span>';
+
+    const multiQrBadges = (!isPendingPay && !isRejected && qrTypes.length > 1)
+      ? `<div class="flex flex-wrap gap-1.5">${qrTypes.map(qt => {
+          const scanned = attendanceList.some(a => (a.qr_type || 'entry') === qt.key);
+          return `<span class="px-2 py-0.5 rounded text-[10px] font-medium border ${scanned ? 'bg-emerald-950/40 text-emerald-400 border-emerald-800/50' : 'bg-zinc-900/60 text-zinc-400 border-zinc-800'}">${escapeHtml(qt.label)}: ${scanned ? '✓' : 'Pending'}</span>`;
+        }).join('')}</div>`
+      : '';
 
     return `
       <div class="solid-card rounded-xl p-4 space-y-3 border border-zinc-200 dark:border-zinc-800">
@@ -732,6 +768,8 @@ function renderMyPassesGrid() {
           ${badge}
         </div>
 
+        ${multiQrBadges}
+
         ${reg.teams ? `
           <div class="p-2 rounded-lg bg-zinc-900/60 border border-zinc-800 flex items-center justify-between text-[11px]">
             <span class="text-zinc-400">Team: <strong class="text-zinc-200">${escapeHtml(reg.teams.team_name)}</strong></span>
@@ -742,7 +780,7 @@ function renderMyPassesGrid() {
         <div class="flex items-center justify-between pt-2 border-t border-zinc-200 dark:border-zinc-800">
           <span class="font-mono text-[11px] text-zinc-500">${escapeHtml(reg.ticket_token)}</span>
           ${(!isPendingPay && !isRejected)
-            ? `<button type="button" onclick="openTicketModal('${escapeHtml(reg.id)}')" class="btn-primary px-3 py-1.5 rounded-lg text-xs font-semibold">Show QR Pass</button>`
+            ? `<button type="button" onclick="openTicketModal('${escapeHtml(reg.id)}')" class="btn-primary px-3 py-1.5 rounded-lg text-xs font-semibold">Show QR Pass${qrTypes.length > 1 ? 'es' : ''}</button>`
             : `<span class="text-[11px] text-zinc-500">UTR: ${escapeHtml(reg.utr_number || 'N/A')}</span>`
           }
         </div>
@@ -751,11 +789,66 @@ function renderMyPassesGrid() {
   }).join('');
 }
 
+let activeTicketReg = null;
+let activeTicketQrKey = 'entry';
+
+function renderTicketQrCheckpoint(qrKey) {
+  if (!activeTicketReg) return;
+  const reg = activeTicketReg;
+  const ev = reg.events || {};
+  const qrTypes = getEventQrTypes(ev);
+  const qt = qrTypes.find(q => q.key === qrKey) || qrTypes[0];
+  activeTicketQrKey = qt.key;
+
+  const tabsEl = document.getElementById('tktQrTabs');
+  if (tabsEl) {
+    if (qrTypes.length > 1) {
+      tabsEl.classList.remove('hidden');
+      tabsEl.innerHTML = qrTypes.map(q => {
+        const active = q.key === qt.key;
+        return `<button type="button" onclick="selectTicketQrTab('${escapeHtml(q.key)}')" class="px-2.5 py-1 rounded-md text-[11px] font-semibold transition ${active ? 'bg-indigo-600 text-white shadow-sm' : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'}">${escapeHtml(q.label)}</button>`;
+      }).join('');
+    } else {
+      tabsEl.classList.add('hidden');
+      tabsEl.innerHTML = '';
+    }
+  }
+
+  const labelEl = document.getElementById('tktQrTypeLabel');
+  if (labelEl) labelEl.textContent = qt.label;
+
+  const attendanceList = getAttendanceList(reg);
+  const scanRec = attendanceList.find(a => (a.qr_type || 'entry') === qt.key);
+  const badge = document.getElementById('tktStatusBadge');
+  if (scanRec) {
+    badge.className = 'mt-2 px-3 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200';
+    badge.textContent = `${qt.label}: Checked In`;
+  } else {
+    badge.className = 'mt-2 px-3 py-1 rounded-full text-xs font-medium bg-zinc-100 text-zinc-700 border border-zinc-200';
+    badge.textContent = `Valid ${qt.label}`;
+  }
+
+  const qrBox = document.getElementById('tktQrContainer');
+  qrBox.innerHTML = '';
+  const payload = JSON.stringify({
+    ticket_token: reg.ticket_token,
+    registration_id: reg.id,
+    event_id: reg.event_id,
+    qr_type: qt.key
+  });
+  new QRCode(qrBox, { text: payload, width: 200, height: 200, colorDark: '#1e1b4b', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.H });
+}
+
+window.selectTicketQrTab = function (qrKey) {
+  renderTicketQrCheckpoint(qrKey);
+};
+
 function openTicketModal(regId) {
   const reg = myRegistrations.find(r => r.id === regId);
   if (!reg) return;
+  activeTicketReg = reg;
   const ev = reg.events || {};
-  const isCheckedIn = Array.isArray(reg.attendance) ? reg.attendance.length > 0 : !!reg.attendance;
+  const qrTypes = getEventQrTypes(ev);
 
   document.getElementById('tktClubBadge').textContent = ev.clubs?.name || 'Club Event';
   document.getElementById('tktEventTitle').textContent = ev.title || 'Event Pass';
@@ -773,23 +866,7 @@ function openTicketModal(regId) {
     teamRow.classList.add('hidden');
   }
 
-  const badge = document.getElementById('tktStatusBadge');
-  if (isCheckedIn) {
-    badge.className = 'mt-2 px-3 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200';
-    badge.textContent = 'Checked In';
-  } else {
-    badge.className = 'mt-2 px-3 py-1 rounded-full text-xs font-medium bg-zinc-100 text-zinc-700 border border-zinc-200';
-    badge.textContent = 'Valid Entry Pass';
-  }
-
-  const qrBox = document.getElementById('tktQrContainer');
-  qrBox.innerHTML = '';
-  const payload = JSON.stringify({
-    ticket_token: reg.ticket_token,
-    registration_id: reg.id,
-    event_id: reg.event_id
-  });
-  new QRCode(qrBox, { text: payload, width: 200, height: 200, colorDark: '#1e1b4b', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.H });
+  renderTicketQrCheckpoint(qrTypes[0]?.key || 'entry');
   document.getElementById('ticketModal').classList.remove('hidden');
 }
 window.openTicketModal = openTicketModal;

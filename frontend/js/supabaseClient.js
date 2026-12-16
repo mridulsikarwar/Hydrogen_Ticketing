@@ -9,7 +9,9 @@ const APP_CONFIG = {
   googleClientId: "163420756626-dbadvu3ab0mmpps3sk4mtnpjp4c2vh4p.apps.googleusercontent.com",
   upiId: "payalyadav210106@okaxis",
   upiPayeeName: "Payal Yadav / Hydrogen",
-  guestFee: 500
+  guestFee: 500,
+  cloudinaryCloudName: "",
+  cloudinaryUploadPreset: ""
 };
 
 // Initialize Supabase Client
