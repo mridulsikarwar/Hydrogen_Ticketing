@@ -122,3 +122,40 @@ CREATE TRIGGER trg_enforce_event_insert_rules
     BEFORE INSERT ON public.events
     FOR EACH ROW
     EXECUTE FUNCTION public.enforce_event_insert_rules();
+
+-- 4. Enforce attendance integrity at database level (approved payment + matching event)
+CREATE OR REPLACE FUNCTION public.enforce_attendance_insert_rules()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    reg RECORD;
+BEGIN
+    SELECT id, event_id, payment_status INTO reg
+    FROM public.registrations
+    WHERE id = NEW.registration_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Registration not found.';
+    END IF;
+
+    IF reg.event_id <> NEW.event_id THEN
+        RAISE EXCEPTION 'Ticket does not belong to this event.';
+    END IF;
+
+    IF reg.payment_status <> 'approved' THEN
+        RAISE EXCEPTION 'Cannot check in: payment status is %.', reg.payment_status;
+    END IF;
+
+    NEW.qr_type := COALESCE(NULLIF(trim(NEW.qr_type), ''), 'entry');
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_enforce_attendance_insert_rules ON public.attendance;
+CREATE TRIGGER trg_enforce_attendance_insert_rules
+    BEFORE INSERT ON public.attendance
+    FOR EACH ROW
+    EXECUTE FUNCTION public.enforce_attendance_insert_rules();

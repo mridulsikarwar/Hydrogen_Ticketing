@@ -870,13 +870,14 @@ async function verifyAndMarkTicket(qrData, forcedQrType = null) {
   }
 
   let reg = null;
-  if (registrationId) {
+  if (registrationId && ticketToken) {
+    reg = eventRegistrations.find(r => r.id === registrationId && r.ticket_token === ticketToken.toUpperCase());
+  } else if (registrationId) {
     reg = eventRegistrations.find(r => r.id === registrationId);
-  }
-  if (!reg && ticketToken) {
+  } else if (ticketToken) {
     reg = eventRegistrations.find(r => r.ticket_token === ticketToken.toUpperCase());
   }
-  if (!reg && clean) {
+  if (!reg && clean && !registrationId && !ticketToken) {
     reg = eventRegistrations.find(r => r.attendees?.enrollment_id?.toUpperCase() === clean.toUpperCase());
   }
 
@@ -918,7 +919,11 @@ async function verifyAndMarkTicket(qrData, forcedQrType = null) {
 
   if (error) {
     playErrorBuzzer();
-    renderScanBox('duplicate', { reg, scannedAt: scanTime, qrLabel: selectedQrLabel });
+    if (error.code === '23505') {
+      renderScanBox('duplicate', { reg, scannedAt: scanTime, qrLabel: selectedQrLabel });
+    } else {
+      renderScanBox('error', { message: error.message || 'Check-in failed.' });
+    }
     return;
   }
 
