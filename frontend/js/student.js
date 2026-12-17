@@ -383,6 +383,22 @@ async function enterPortal() {
   showSection('portal');
   await Promise.all([loadClubs(), loadEventsAndCounts(), loadMyRegistrations()]);
   setupLiveSubscriptions();
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const passId = urlParams.get('pass') || sessionStorage.getItem('pending_pass_id');
+  if (passId) {
+    sessionStorage.removeItem('pending_pass_id');
+    if (urlParams.has('pass')) {
+      urlParams.delete('pass');
+      const cleanUrl = window.location.pathname + (urlParams.toString() ? '?' + urlParams.toString() : '');
+      history.replaceState(null, '', cleanUrl);
+    }
+    const matchingReg = myRegistrations.find(r => r.id === passId);
+    if (matchingReg) {
+      switchPortalTab('tickets');
+      openTicketModal(matchingReg.id);
+    }
+  }
 }
 
 async function loadClubs() {
@@ -493,7 +509,13 @@ function renderEventsGrid() {
 
     let actionBtn = '';
     if (existingReg) {
-      actionBtn = `<button type="button" onclick="openTicketModal('${escapeHtml(existingReg.id)}')" class="w-full py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">View My Pass</button>`;
+      if (existingReg.payment_status === 'approved') {
+        actionBtn = `<button type="button" onclick="openTicketModal('${escapeHtml(existingReg.id)}')" class="w-full py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">View My Pass</button>`;
+      } else if (existingReg.payment_status === 'pending_verification') {
+        actionBtn = `<button type="button" disabled class="w-full py-2 rounded-lg text-xs font-medium bg-amber-950/60 text-amber-400 border border-amber-800/50 cursor-not-allowed">UTR Verification Pending</button>`;
+      } else {
+        actionBtn = `<button type="button" disabled class="w-full py-2 rounded-lg text-xs font-medium bg-rose-950/50 text-rose-400 border border-rose-800/50 cursor-not-allowed">Payment Rejected</button>`;
+      }
     } else if (!ev.registration_open) {
       actionBtn = `<button type="button" disabled class="w-full py-2 rounded-lg text-xs font-medium bg-zinc-800 text-zinc-500 cursor-not-allowed">Registrations Paused</button>`;
     } else if (!isEligible) {
@@ -678,7 +700,9 @@ async function confirmEventRegistration() {
         team_id: teamId,
         attendee_email: currentProfile.email,
         ticket_token: '',
-        utr_number: utr
+        amount_paid: fee,
+        utr_number: utr,
+        payment_status: fee > 0 ? 'pending_verification' : 'approved'
       })
       .select()
       .single();
@@ -778,8 +802,8 @@ function renderMyPassesGrid() {
         ` : ''}
 
         <div class="flex items-center justify-between pt-2 border-t border-zinc-200 dark:border-zinc-800">
-          <span class="font-mono text-[11px] text-zinc-500">${escapeHtml(reg.ticket_token)}</span>
-          ${(!isPendingPay && !isRejected)
+          <span class="font-mono text-[11px] text-zinc-500">${reg.payment_status === 'approved' ? escapeHtml(reg.ticket_token) : 'QR locked until UTR approved'}</span>
+          ${reg.payment_status === 'approved'
             ? `<button type="button" onclick="openTicketModal('${escapeHtml(reg.id)}')" class="btn-primary px-3 py-1.5 rounded-lg text-xs font-semibold">Show QR Pass${qrTypes.length > 1 ? 'es' : ''}</button>`
             : `<span class="text-[11px] text-zinc-500">UTR: ${escapeHtml(reg.utr_number || 'N/A')}</span>`
           }
@@ -846,6 +870,15 @@ window.selectTicketQrTab = function (qrKey) {
 function openTicketModal(regId) {
   const reg = myRegistrations.find(r => r.id === regId);
   if (!reg) return;
+  if (reg.payment_status !== 'approved') {
+    showAlert(
+      reg.payment_status === 'rejected'
+        ? 'Your payment was rejected. QR pass is unavailable.'
+        : 'Your QR pass will be unlocked once the organizer approves your UTR payment.',
+      'error'
+    );
+    return;
+  }
   activeTicketReg = reg;
   const ev = reg.events || {};
   const qrTypes = getEventQrTypes(ev);
@@ -922,6 +955,8 @@ function setupEventListeners() {
 }
 
 async function initApp() {
+  const initialPass = new URLSearchParams(window.location.search).get('pass');
+  if (initialPass) sessionStorage.setItem('pending_pass_id', initialPass);
   setupEventListeners();
   await loadDepartments();
   await initAuth();

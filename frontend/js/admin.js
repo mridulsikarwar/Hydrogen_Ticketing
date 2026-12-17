@@ -567,6 +567,7 @@ function openCreateEventModal() {
   renderModalQrTypes();
   document.getElementById('evPaymentQrUrl').value = '';
   updateModalQrPreview('');
+  document.getElementById('eventModalError')?.classList.add('hidden');
   document.getElementById('createEventModal').classList.remove('hidden');
 }
 
@@ -610,6 +611,7 @@ window.openEditEventModal = function (eventId) {
   document.getElementById('evUpiId').value = ev.upi_id || '';
   document.getElementById('evPaymentQrUrl').value = ev.payment_qr_url || '';
   updateModalQrPreview(ev.payment_qr_url || '');
+  document.getElementById('eventModalError')?.classList.add('hidden');
 
   document.getElementById('createEventModal').classList.remove('hidden');
 };
@@ -653,13 +655,24 @@ window.openEditPaymentModal = function (eventId) {
   document.getElementById('payEditUpiId').value = ev.upi_id || '';
   document.getElementById('payEditQrUrlInput').value = ev.payment_qr_url || '';
   updatePayEditQrPreview(ev.payment_qr_url || '');
+  document.getElementById('editPaymentModalError')?.classList.add('hidden');
   document.getElementById('editPaymentModal').classList.remove('hidden');
 };
+
+function formatEventDbError(err) {
+  const msg = String(err?.message || err || 'Unknown error');
+  if (/qr_types|payment_payee_name|payment_qr_url|schema cache/i.test(msg)) {
+    return `Database migration required: please run backend/multi_qr_and_payment_migration.sql in your Supabase SQL Editor first. (${msg})`;
+  }
+  return msg;
+}
 
 async function handleSavePaymentDetails(e) {
   e.preventDefault();
   if (!payEditEventId) return;
   const btn = document.getElementById('submitEditPaymentBtn');
+  const errBox = document.getElementById('editPaymentModalError');
+  errBox?.classList.add('hidden');
   btn.disabled = true;
   try {
     const payment_payee_name = document.getElementById('payEditPayeeName').value.trim();
@@ -681,7 +694,12 @@ async function handleSavePaymentDetails(e) {
     showAdminAlert('Payment details updated!', 'success');
     await loadManagedEvents();
   } catch (err) {
-    showAdminAlert(err.message || 'Failed to update payment details', 'error');
+    const msg = formatEventDbError(err);
+    if (errBox) {
+      errBox.textContent = msg;
+      errBox.classList.remove('hidden');
+    }
+    showAdminAlert(msg, 'error');
   } finally {
     btn.disabled = false;
   }
@@ -690,6 +708,8 @@ async function handleSavePaymentDetails(e) {
 async function handleCreateEvent(e) {
   e.preventDefault();
   const btn = document.getElementById('submitCreateEventBtn');
+  const errBox = document.getElementById('eventModalError');
+  errBox?.classList.add('hidden');
   btn.disabled = true;
   try {
     const title = document.getElementById('evTitle').value.trim();
@@ -770,7 +790,12 @@ async function handleCreateEvent(e) {
       await loadManagedEvents();
     }
   } catch (err) {
-    showAdminAlert(err.message || 'Failed to save event', 'error');
+    const msg = formatEventDbError(err);
+    if (errBox) {
+      errBox.textContent = msg;
+      errBox.classList.remove('hidden');
+    }
+    showAdminAlert(msg, 'error');
   } finally {
     btn.disabled = false;
   }
@@ -972,9 +997,20 @@ function renderPaymentsTable() {
     return;
   }
 
+  const ev = getActiveEvent();
+  const evTitle = ev?.title || 'Event';
+
   body.innerHTML = filtered.map(r => {
     const att = r.attendees || {};
     const isPending = r.payment_status === 'pending_verification';
+    const isApproved = r.payment_status === 'approved';
+    const passUrl = `${window.location.origin}/?pass=${encodeURIComponent(r.id)}`;
+    const mailSubject = encodeURIComponent(`Your QR Pass for ${evTitle} is Approved!`);
+    const mailBody = encodeURIComponent(
+      `Hi ${att.name || 'Attendee'},\n\nYour payment (UTR: ${r.utr_number || 'N/A'}) for ${evTitle} has been approved!\n\nTicket Token: ${r.ticket_token}\nView & Download Your QR Pass(es): ${passUrl}\n\nPlease sign in with this email (${r.attendee_email}) to view your QR pass.`
+    );
+    const mailtoHref = `mailto:${encodeURIComponent(r.attendee_email || '')}?subject=${mailSubject}&body=${mailBody}`;
+
     return `
       <tr>
         <td class="py-2.5 px-3"><div class="font-medium text-zinc-100">${escapeHtml(att.name)}</div><div class="text-[10px] text-zinc-500">${escapeHtml(r.attendee_email)}</div></td>
@@ -987,17 +1023,50 @@ function renderPaymentsTable() {
           ${isPending ? `
             <button onclick="setPaymentStatus('${escapeHtml(r.id)}', 'approved')" class="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold mr-1">Approve</button>
             <button onclick="setPaymentStatus('${escapeHtml(r.id)}', 'rejected')" class="px-2 py-1 rounded text-rose-400 border border-rose-900/50 text-[11px]">Reject</button>
-          ` : '<span class="text-zinc-500 italic">Reviewed</span>'}
+          ` : isApproved ? `
+            <div class="inline-flex items-center gap-1">
+              <a href="${mailtoHref}" class="px-2 py-1 rounded bg-indigo-600/20 text-indigo-300 border border-indigo-700/50 hover:bg-indigo-600/30 text-[11px] font-medium" title="Send pass link via email">Email Pass</a>
+              <button type="button" onclick="copyPassLink('${escapeHtml(r.id)}')" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px]" title="Copy direct pass link">Copy Link</button>
+            </div>
+          ` : '<span class="text-zinc-500 italic">Rejected</span>'}
         </td>
       </tr>
     `;
   }).join('');
 }
 
+window.copyPassLink = async function (regId) {
+  const passUrl = `${window.location.origin}/?pass=${encodeURIComponent(regId)}`;
+  try {
+    await navigator.clipboard.writeText(passUrl);
+    showAdminAlert('Pass link copied to clipboard!', 'success');
+  } catch (e) {
+    showAdminAlert(`Pass link: ${passUrl}`, 'info');
+  }
+};
+
 window.setPaymentStatus = async function (regId, statusVal) {
   const { error } = await supabase.from('registrations').update({ payment_status: statusVal }).eq('id', regId);
   if (error) { showAdminAlert(error.message, 'error'); return; }
-  showAdminAlert(`Payment marked as ${statusVal}.`, 'success');
+
+  if (statusVal === 'approved') {
+    let emailSent = false;
+    try {
+      const { error: fnErr } = await supabase.functions.invoke('send-pass-email', {
+        body: { registration_id: regId }
+      });
+      if (!fnErr) emailSent = true;
+    } catch (e) {}
+
+    showAdminAlert(
+      emailSent
+        ? 'Payment approved & pass email sent to attendee!'
+        : 'Payment approved! (Auto-email skipped or not deployed yet — you can use "Email Pass" or "Copy Link".)',
+      'success'
+    );
+  } else {
+    showAdminAlert(`Payment marked as ${statusVal}.`, 'success');
+  }
   await loadActiveEventRegistrations();
 };
 
@@ -1060,7 +1129,7 @@ function renderDatasheetTable() {
         <td class="py-2.5 px-3">
           <div class="flex items-center gap-1.5">
             <span class="text-zinc-500">Not Scanned</span>
-            <button type="button" onclick="verifyAndMarkTicket('${escapeHtml(r.ticket_token)}', '${escapeHtml(qt.key)}')" class="px-1.5 py-0.5 rounded bg-emerald-600/80 hover:bg-emerald-500 text-white text-[10px]" title="Check in ${escapeHtml(qt.label)}">In</button>
+            ${r.payment_status === 'approved' ? `<button type="button" onclick="verifyAndMarkTicket('${escapeHtml(r.ticket_token)}', '${escapeHtml(qt.key)}')" class="px-1.5 py-0.5 rounded bg-emerald-600/80 hover:bg-emerald-500 text-white text-[10px]" title="Check in ${escapeHtml(qt.label)}">In</button>` : ''}
           </div>
         </td>
       `;
