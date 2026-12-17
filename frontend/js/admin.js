@@ -1025,7 +1025,8 @@ function renderPaymentsTable() {
             <button onclick="setPaymentStatus('${escapeHtml(r.id)}', 'rejected')" class="px-2 py-1 rounded text-rose-400 border border-rose-900/50 text-[11px]">Reject</button>
           ` : isApproved ? `
             <div class="inline-flex items-center gap-1">
-              <a href="${mailtoHref}" class="px-2 py-1 rounded bg-indigo-600/20 text-indigo-300 border border-indigo-700/50 hover:bg-indigo-600/30 text-[11px] font-medium" title="Send pass link via email">Email Pass</a>
+              <button type="button" onclick="sendApprovalEmail('${escapeHtml(r.id)}')" class="px-2 py-1 rounded bg-emerald-600/20 text-emerald-300 border border-emerald-700/50 hover:bg-emerald-600/30 text-[11px] font-medium" title="Send automatic email via Resend">Resend Email</button>
+              <a href="${mailtoHref}" class="px-2 py-1 rounded bg-indigo-600/20 text-indigo-300 border border-indigo-700/50 hover:bg-indigo-600/30 text-[11px] font-medium" title="Open in mail app">Mail App</a>
               <button type="button" onclick="copyPassLink('${escapeHtml(r.id)}')" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px]" title="Copy direct pass link">Copy Link</button>
             </div>
           ` : '<span class="text-zinc-500 italic">Rejected</span>'}
@@ -1045,25 +1046,50 @@ window.copyPassLink = async function (regId) {
   }
 };
 
+async function invokePassEmail(regId) {
+  try {
+    const { data, error } = await supabase.functions.invoke('send-pass-email', {
+      body: { registration_id: regId }
+    });
+    if (error) {
+      let detail = error.message || 'Edge Function error';
+      try {
+        if (error.context && typeof error.context.text === 'function') {
+          detail = await error.context.text();
+        }
+      } catch (e) {}
+      return { ok: false, error: detail };
+    }
+    if (data && data.error) {
+      return { ok: false, error: typeof data.error === 'string' ? data.error : JSON.stringify(data.error) };
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
+}
+
+window.sendApprovalEmail = async function (regId) {
+  showAdminAlert('Sending pass email...', 'info');
+  const res = await invokePassEmail(regId);
+  if (res.ok) {
+    showAdminAlert('Pass email sent to attendee!', 'success');
+  } else {
+    showAdminAlert(`Email failed: ${res.error}`, 'error');
+  }
+};
+
 window.setPaymentStatus = async function (regId, statusVal) {
   const { error } = await supabase.from('registrations').update({ payment_status: statusVal }).eq('id', regId);
   if (error) { showAdminAlert(error.message, 'error'); return; }
 
   if (statusVal === 'approved') {
-    let emailSent = false;
-    try {
-      const { error: fnErr } = await supabase.functions.invoke('send-pass-email', {
-        body: { registration_id: regId }
-      });
-      if (!fnErr) emailSent = true;
-    } catch (e) {}
-
-    showAdminAlert(
-      emailSent
-        ? 'Payment approved & pass email sent to attendee!'
-        : 'Payment approved! (Auto-email skipped or not deployed yet — you can use "Email Pass" or "Copy Link".)',
-      'success'
-    );
+    const res = await invokePassEmail(regId);
+    if (res.ok) {
+      showAdminAlert('Payment approved & pass email sent to attendee!', 'success');
+    } else {
+      showAdminAlert(`Payment approved, but email failed: ${res.error}`, 'error');
+    }
   } else {
     showAdminAlert(`Payment marked as ${statusVal}.`, 'success');
   }
