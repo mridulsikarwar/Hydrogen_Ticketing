@@ -542,7 +542,7 @@ function renderEventsGrid() {
             <div class="flex items-center space-x-1.5"><i class="ph ph-calendar text-xs text-indigo-400"></i><span>${escapeHtml(dateStr)}</span></div>
             <div class="flex items-center space-x-1.5"><i class="ph ph-map-pin text-xs text-indigo-400"></i><span class="truncate">${escapeHtml(ev.venue || 'Campus')}</span></div>
             <div class="flex items-center space-x-1.5"><i class="ph ph-users text-xs text-indigo-400"></i><span>${escapeHtml(fmtLabel)}</span></div>
-            <div class="flex items-center space-x-1.5"><i class="ph ph-ticket text-xs text-indigo-400"></i><span>${spotsLeft !== null ? `${spotsLeft} spots left` : `${regCount} registered`}</span></div>
+            ${spotsLeft !== null ? `<div class="flex items-center space-x-1.5"><i class="ph ph-ticket text-xs text-indigo-400"></i><span>${spotsLeft} spots left</span></div>` : ''}
           </div>
           ${actionBtn}
         </div>
