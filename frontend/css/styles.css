@@ -311,6 +311,12 @@ h1, h2, h3, h4 {
 
 /* Print styling */
 @media print {
+  @page {
+    margin: 12mm;
+  }
+  body {
+    background: #ffffff !important;
+  }
   body * {
     visibility: hidden;
   }
@@ -318,13 +324,26 @@ h1, h2, h3, h4 {
     visibility: visible;
   }
   #printable-ticket {
-    position: absolute;
-    left: 0;
+    position: fixed;
+    left: 50%;
     top: 0;
+    transform: translateX(-50%);
     width: 100%;
+    max-width: 380px;
     margin: 0;
-    padding: 24px;
-    box-shadow: none;
-    border: 1px solid #ccc;
+    box-shadow: none !important;
+    border: 1px solid #d4d4d8 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  #printable-ticket #tktTokenDisplay,
+  #printable-ticket #tktHolderName,
+  #printable-ticket #tktHolderId {
+    color: #18181b !important;
+  }
+  #closeTicketModalBtn,
+  #tktQrTabs {
+    display: none !important;
   }
 }
